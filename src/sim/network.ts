@@ -10,7 +10,7 @@ export const MODE_NAME: Record<Mode, string> = {
   metro: 'metró', tram: 'villamos', trolley: 'troli', bus: 'busz', volan: 'Volánbusz', rail: 'vonat', replacement: 'pótlóbusz',
 };
 
-export interface StationDef { id: string; name: string; x: number; z: number; w: number; island?: boolean }
+export interface StationDef { id: string; name: string; x: number; z: number; w: number; island?: boolean; external?: boolean }
 export interface BridgeDef { id: string; name: string; a: Vec2; b: Vec2; mid?: Vec2 }
 export interface LineDef {
   id: string; name: string; mode: Mode; color: string; capacity: number; speed: number; headway: number;
@@ -20,6 +20,7 @@ export interface DepotDef { id: string; kind: 'mechanic' | 'police'; name: strin
 export interface NetworkDef {
   stations: StationDef[]; bridges: BridgeDef[]; lines: LineDef[]; depots: DepotDef[];
   river: { points: Vec2[]; halfWidth: number; islandHalfWidth: number; islandZ: Vec2 };
+  border: Vec2[];
   island: Vec2[]; landmarks: { id: string; name: string; x: number; z: number; r: number }[];
 }
 

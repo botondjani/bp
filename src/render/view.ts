@@ -75,9 +75,9 @@ export class View {
     this.controls.screenSpacePanning = false;
     this.controls.enableDamping = true;
     this.controls.minDistance = 40;
-    this.controls.maxDistance = 1800;
+    this.controls.maxDistance = 2600;
     this.controls.maxPolarAngle = 1.25;
-    this.scene.fog = new THREE.Fog(0xbfd7e6, 1500, 3500);
+    this.scene.fog = new THREE.Fog(0xbfd7e6, 2000, 5000);
     this.sun.position.set(-400, 800, 300);
     this.scene.add(this.sun, this.hemi);
 
@@ -383,9 +383,13 @@ function boatGeo() {
 
 function vehicleGeo(m: Mode, d: { len: number; w: number; h: number }) {
   const g = new THREE.BoxGeometry(d.len, d.h, d.w).translate(0, d.h / 2, 0);
-  if (m === 'metro') { // lekerekített orr: kúp a menetirányban
+  if (m === 'metro' || m === 'rail') { // lekerekített orr: kúp a menetirányban
     const nose = new THREE.CylinderGeometry(0.01, d.w / 2, 1.2, 4).rotateZ(-Math.PI / 2).translate(d.len / 2 + 0.5, d.h / 2, 0);
     return mergeSimple([g, nose]);
+  }
+  if (m === 'trolley') { // két áramszedő rúd
+    const poles = [-0.45, 0.45].map((z) => new THREE.BoxGeometry(4, 0.12, 0.12).rotateZ(0.35).translate(-0.6, d.h + 0.9, z));
+    return mergeSimple([g, ...poles]);
   }
   return g;
 }

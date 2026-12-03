@@ -53,8 +53,18 @@
     { "id": "disz", "name": "Dísz tér (Budai Vár)", "x": -1.4, "z": -0.15, "w": 1 },
     { "id": "sziget_del", "name": "Margitsziget, Szökőkút", "x": -0.55, "z": -2.3, "w": 1, "island": true },
     { "id": "sziget_eszak", "name": "Margitsziget, Hajós uszoda", "x": -0.43, "z": -3.6, "w": 1, "island": true },
-    { "id": "florian", "name": "Flórián tér", "x": -1.1, "z": -4.9, "w": 2 }
+    { "id": "florian", "name": "Flórián tér", "x": -1.1, "z": -4.9, "w": 2 },
+    { "id": "dozsa", "name": "Dózsa György út", "x": 0.75, "z": -2.75, "w": 1 },
+    { "id": "kapu_vac", "name": "Városhatár – Vác felől", "x": 5.5, "z": -11.0, "w": 4, "external": true },
+    { "id": "kapu_cegled", "name": "Városhatár – Cegléd felől", "x": 11.5, "z": 2.2, "w": 4, "external": true },
+    { "id": "kapu_fehervar", "name": "Városhatár – Székesfehérvár felől", "x": -8.5, "z": 6.3, "w": 4, "external": true },
+    { "id": "kapu_m5", "name": "Városhatár – M5, Kecskemét felől", "x": 10.8, "z": 7.2, "w": 1.5, "external": true },
+    { "id": "kapu_godollo", "name": "Városhatár – Gödöllő felől", "x": 11.6, "z": -3.2, "w": 1.5, "external": true },
+    { "id": "kapu_dunakeszi", "name": "Városhatár – Dunakeszi felől", "x": 3.6, "z": -11.4, "w": 1.5, "external": true },
+    { "id": "kapu_erd", "name": "Városhatár – Érd felől", "x": -6.4, "z": 8.2, "w": 1.5, "external": true }
   ],
+  "border": [[-1.5, -12], [3.6, -11.4], [5.5, -11.0], [9, -8.5], [11.6, -3.2], [11.5, 2.2], [10.8, 7.2], [7, 9.6], [2.5, 10.6],
+    [-2, 10.2], [-6.4, 8.2], [-8.5, 6.3], [-9.2, 1.5], [-8.6, -3.5], [-7, -7.8], [-4.5, -10.6]],
   "bridges": [
     { "id": "arpad", "name": "Árpád híd", "a": [-1.2, -4.35], "b": [0.35, -3.9] },
     { "id": "margit", "name": "Margit híd", "a": [-1.18, -1.58], "b": [-0.22, -1.66], "mid": [-0.66, -1.74] },
@@ -121,6 +131,24 @@
       "segments": { "1": { "bridge": "margit", "via": [[-0.22, -1.66], [-0.66, -1.74]] }, "3": { "bridge": "arpad", "via": [[-0.44, -4.12], [0.35, -3.9]] } } },
     { "id": "B86", "name": "86", "mode": "bus", "color": "#4a90e2", "capacity": 70, "speed": 0.3, "headway": 6,
       "stops": ["florian", "margit_buda", "batthyany", "clark", "dobrentei", "gellert"],
-      "segments": { "4": { "via": [[-0.66, 0.83], [-0.12, 1.43]] } } }
+      "segments": { "4": { "via": [[-0.66, 0.83], [-0.12, 1.43]] } } },
+    { "id": "TR70", "name": "70", "mode": "trolley", "color": "#e2231a", "capacity": 80, "speed": 0.28, "headway": 7,
+      "stops": ["kossuth", "nyugati", "dozsa", "furdo"] },
+    { "id": "TR75", "name": "75", "mode": "trolley", "color": "#b7281e", "capacity": 80, "speed": 0.28, "headway": 8,
+      "stops": ["jaszai", "lehel", "dozsa", "hosok", "puskas"] },
+    { "id": "R1", "name": "Szolnoki vasút", "mode": "rail", "color": "#55626f", "capacity": 600, "speed": 1.1, "headway": 15,
+      "stops": ["kapu_cegled", "kobanya", "keleti"] },
+    { "id": "R2", "name": "Váci vasút", "mode": "rail", "color": "#6b7a89", "capacity": 600, "speed": 1.1, "headway": 15,
+      "stops": ["kapu_vac", "ujpest", "nyugati"] },
+    { "id": "R3", "name": "Fehérvári vasút", "mode": "rail", "color": "#46525d", "capacity": 600, "speed": 1.1, "headway": 15,
+      "stops": ["kapu_fehervar", "kelenfold", "deli"] },
+    { "id": "V1", "name": "Volán M5", "mode": "volan", "color": "#ff8c1a", "capacity": 70, "speed": 0.7, "headway": 4,
+      "stops": ["kapu_m5", "kobanya"] },
+    { "id": "V2", "name": "Volán Gödöllő", "mode": "volan", "color": "#f39c12", "capacity": 70, "speed": 0.7, "headway": 4,
+      "stops": ["kapu_godollo", "ors"] },
+    { "id": "V3", "name": "Volán Dunakeszi", "mode": "volan", "color": "#e67e22", "capacity": 70, "speed": 0.65, "headway": 4,
+      "stops": ["kapu_dunakeszi", "ujpest", "gonczarpad"] },
+    { "id": "V4", "name": "Volán Érd", "mode": "volan", "color": "#ffa040", "capacity": 70, "speed": 0.65, "headway": 4,
+      "stops": ["kapu_erd", "kelenfold"] }
   ]
 }

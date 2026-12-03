@@ -49,7 +49,8 @@ export class Terrain {
     if (x > bank) return 0; // Pest és a meder
     const d = bank - x;
     const near = ss(0.12, 0.45, d);
-    let h = near * ss(0.6, 3.5, d) * (16 + 6 * Math.sin(z * 1.7 + 0.8) + 4 * Math.sin(x * 2.3 + z * 0.9));
+    // a Budai-hegyek északon és nyugaton; Dél-Buda (Kelenföld, Újbuda) sík
+    let h = near * ss(0.6, 3.5, d) * ss(3.2, 1.2, z + 0.25 * Math.max(0, -x - 5)) * (16 + 6 * Math.sin(z * 1.7 + 0.8) + 4 * Math.sin(x * 2.3 + z * 0.9));
     h = Math.max(h, CASTLE.h * this.castleF(x, z));
     const g = Math.hypot(x - GELLERT.x, z - GELLERT.z) / GELLERT.r;
     if (g < 1) h = Math.max(h, GELLERT.h * (Math.cos(g * Math.PI) + 1) / 2); // harang alakú, a rakpart mellett
@@ -60,7 +61,7 @@ export class Terrain {
 
   /** Vonalak, járművek magassága: hídon a pálya, metró a folyó alatt (alagút). */
   lineY(mode: Mode, x: number, z: number): number {
-    const lift = mode === 'metro' ? 0.25 : mode === 'tram' ? 0.4 : 0.55;
+    const lift = mode === 'metro' ? 0.25 : mode === 'rail' ? 0.3 : mode === 'tram' ? 0.4 : 0.55;
     if (this.inWater(x, z)) return mode === 'metro' ? WATER_Y - 1.5 : DECK_Y + lift - 0.2;
     return (this.onIsland(x, z) ? 0.2 : this.h(x, z)) + lift;
   }

@@ -35,3 +35,8 @@ export const ANOMALY_MEAN0 = 16;      // kezdeti átlagos időköz
 export const ANOMALY_MEAN_MIN = 5;
 export const ANOMALY_ACCEL = 2.5;     // óránként ennyivel csökken az átlagos időköz
 export const GIVE_UP = 0.06;          // elérhetetlen célú várakozók ekkora hányada adja fel percenként
+
+// Elővárosi forgalom (városhatár → pályaudvar): reggel befelé, délután kifelé erősebb
+export const EXT_GEN = 1.0;           // városhatári csomópontok utasgenerálási szorzója
+export const EXT_ATTR = 1.0;          // a kifelé utazók vonzásának szorzója
+export const EXT_SWING = 0.6;         // napszakos kilengés (reggel be, este ki)

@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import type { Sim } from '../sim/sim';
 import type { Vec2 } from '../sim/network';
 import { buildLandmarks } from './landmarks';
+import { Kit } from './kit';
+import { MODE_COLOR } from '../sim/network';
 import { GELLERT, Terrain, WATER_Y } from './terrain';
 
 export const S = 100; // 1 km = 100 egység
@@ -170,6 +172,24 @@ export function buildCity(sim: Sim): City {
     const palette = castle ? [0xf0e3c0, 0xe8cfa0, 0xf3eadb, 0xdcc49a] : buda ? [0xe8d9b8, 0xd8c7a8, 0xefe6d3, 0xc9b79a, 0xe4cfc0] : [0xe6dccb, 0xd5c8b4, 0xc4b8a5, 0xefe2c4, 0xd9cdb8];
     cols.push(new THREE.Color(palette[Math.floor(bRnd() * palette.length)]));
   }
+  // külvárosok a városhatárig: ritkább, alacsony beépítés és fák
+  const border = net.def.border;
+  for (let x = -9.6; x <= 12; x += 0.2) for (let z = -12.2; z <= 10.8; z += 0.2) {
+    if (x >= -6 && x <= 8.5 && z >= -8 && z <= 5.5) continue;
+    const px = x + (bRnd() - 0.5) * 0.08, pz = z + (bRnd() - 0.5) * 0.08;
+    if (!inPoly(px, pz, border) || Math.abs(px - net.riverX(pz)) - ter.hw(pz) < 0.1) continue;
+    if (nearLine(px, pz, 0.08) || sim.net.stations.some((st) => Math.hypot(px - st.x, pz - st.z) < 0.12)) continue;
+    const h = ter.h(px, pz);
+    const rr = bRnd();
+    if (h > 6 || rr < 0.3) { trees.push([px, pz, h, 1]); continue; }
+    if (rr > 0.62) continue;
+    const hgt = 1.4 + bRnd() * 1.2, w = (0.04 + bRnd() * 0.03) * S, d = (0.04 + bRnd() * 0.03) * S;
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), bRnd() * Math.PI);
+    mats.push(new THREE.Matrix4().compose(new THREE.Vector3(px * S, h + hgt / 2 - 1, pz * S), q, new THREE.Vector3(w, hgt + 2, d)));
+    roofMats.push(new THREE.Matrix4().compose(new THREE.Vector3(px * S, h + hgt, pz * S), q, new THREE.Vector3(w, 1 + bRnd(), d)));
+    cols.push(new THREE.Color([0xefe6d3, 0xe4d6bd, 0xf3efe6][Math.floor(bRnd() * 3)]));
+  }
+
   const buildingMat = flat(0xffffff, { emissive: new THREE.Color(0x000000) });
   const bm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), buildingMat, mats.length);
   mats.forEach((m, i) => { bm.setMatrixAt(i, m); bm.setColorAt(i, cols[i]); });
@@ -190,7 +210,41 @@ export function buildCity(sim: Sim): City {
   });
   g.add(treeMesh);
 
+  // városhatár: szaggatott sáv + „kapuk” a bevezető vonalakon
+  const bk = new Kit();
+  for (let i = 0; i < border.length; i++) {
+    const a = border[i], b = border[(i + 1) % border.length];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let t = 0; t < len; t += 0.25) {
+      const t2 = Math.min(len, t + 0.15);
+      const x1 = a[0] + ((b[0] - a[0]) * t) / len, z1 = a[1] + ((b[1] - a[1]) * t) / len;
+      const x2 = a[0] + ((b[0] - a[0]) * t2) / len, z2 = a[1] + ((b[1] - a[1]) * t2) / len;
+      const dx = (x2 - x1) * S, dz = (z2 - z1) * S;
+      bk.box(Math.hypot(dx, dz), 0.5, 3.2, ((x1 + x2) / 2) * S, ter.groundY((x1 + x2) / 2, (z1 + z2) / 2) + 0.05, ((z1 + z2) / 2) * S, 0xd6336c, -Math.atan2(dz, dx));
+    }
+  }
+  sim.net.stations.forEach((st, i) => {
+    if (!st.external) return;
+    const l = sim.lines.find((x) => x.stops[0] === i)!;
+    const c = new THREE.Color(MODE_COLOR[l.mode]).getHex();
+    const [nx, nz] = [l.geom.pts[1][0] - st.x, l.geom.pts[1][1] - st.z];
+    bk.push(st.x * S, ter.groundY(st.x, st.z), st.z * S, -Math.atan2(nz, nx));
+    for (const zz of [-4, 4]) bk.box(0.8, 7, 0.8, 0, 0, zz, 0x444444);
+    bk.box(1, 2, 9, 0, 7, 0, c);
+    bk.box(1.05, 0.4, 9.05, 0, 8.2, 0, 0xffffff);
+    bk.pop();
+  });
+  g.add(bk.mesh());
+
   return { group: g, terrain: ter, bridges: lm.decks, ground, groundMat, buildingMat, water };
+}
+
+function inPoly(x: number, z: number, p: Vec2[]) {
+  let inside = false;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    if ((p[i][1] > z) !== (p[j][1] > z) && x < ((p[j][0] - p[i][0]) * (z - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) inside = !inside;
+  }
+  return inside;
 }
 
 function segDist(px: number, pz: number, a: Vec2, b: Vec2) {

@@ -87,6 +87,7 @@ export class Sim {
   private nextUpgrade = C.UPGRADE_EVERY;
   private ids = { v: 0, a: 0 };
   private W: number;
+  private destW: Float64Array;
   private opts: Required<SimOptions>;
 
   constructor(opts: SimOptions = {}) {
@@ -100,6 +101,7 @@ export class Sim {
     this.stationBump = new Float64Array(N);
     this.surge = new Float64Array(N);
     this.W = this.net.stations.reduce((a, s) => a + s.w, 0);
+    this.destW = new Float64Array(N);
     this.stationCap = new Float64Array(this.net.stations.map((s) => C.STATION_CAP_BASE + C.STATION_CAP_W * s.w));
     for (const ld of this.net.def.lines) {
       const stops = ld.stops.map((id) => this.net.st(id));
@@ -235,20 +237,36 @@ export class Sim {
     return c[c.length - 1][1];
   }
 
+  /** Napszakos szorzók a városhatáron: reggel befelé, délután kifelé jönnek többen. */
+  extFactors(h = this.hourOfDay()) {
+    const c = (peak: number) => 1 + C.EXT_SWING * Math.cos(((h - peak) / 24) * Math.PI * 2);
+    return { inF: c(7.5), outF: c(17) };
+  }
+
   private demand(dt: number) {
-    const rate = C.DEMAND_PEAK * this.demandCurve(this.hourOfDay());
+    const h = this.hourOfDay();
+    const rate = C.DEMAND_PEAK * this.demandCurve(h);
     const st = this.net.stations, W = this.W, N = this.N;
+    const { inF, outF } = this.extFactors(h);
+    const dw = this.destW;
+    let sumAll = 0, sumInt = 0;
+    for (let t = 0; t < N; t++) {
+      dw[t] = st[t].external ? st[t].w * outF * C.EXT_ATTR : st[t].w;
+      sumAll += dw[t];
+      if (!st[t].external) sumInt += dw[t];
+    }
     let lostNow = 0;
     for (let s = 0; s < N; s++) {
-      const gen = (rate * st[s].w / W + this.surge[s]) * dt;
+      const ext = !!st[s].external;
+      const gen = (rate * st[s].w / W * (ext ? inF * C.EXT_GEN : 1) + this.surge[s]) * dt;
       const w = this.waiting[s];
-      const norm = gen / (W - st[s].w);
+      const norm = gen / (ext ? sumInt : sumAll - dw[s]);
       let tot = 0;
       const c = this.waitTotal[s] / this.stationCap[s];
       const crowdLeave = c > 1.3 ? 0.03 * (c - 1.3) * dt : 0;
       for (let t = 0; t < N; t++) {
         if (t === s) continue;
-        w[t] += norm * st[t].w;
+        if (!(ext && st[t].external)) w[t] += norm * dw[t];
         let leave = crowdLeave;
         if (!isFinite(this.routing.stationDist(s, t))) leave += C.GIVE_UP * dt;
         if (leave > 0) { const x = w[t] * Math.min(1, leave); w[t] -= x; lostNow += x; }

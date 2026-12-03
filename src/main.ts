@@ -30,17 +30,16 @@ document.getElementById('startBtn')!.addEventListener('click', () => {
   ctl.paused = false;
 });
 
-let last = performance.now(), acc = 0, upgradeOpen = false, overShown = false;
+let last = performance.now(), acc = 0, overShown = false;
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (!ctl.paused && !sim.gameOver && !upgradeOpen) {
+  if (!ctl.paused && !sim.gameOver) {
     acc += dt * TICKS_PER_SEC * ctl.speed;
     let n = 0;
     while (acc >= 1 && n++ < 40) { sim.step(); acc -= 1; }
     if (acc > 1) acc = 0;
   }
-  if (sim.pendingUpgrade && !upgradeOpen) { upgradeOpen = true; ui.showUpgrade(() => { upgradeOpen = false; }); }
   view.update(Math.min(1, acc), dt);
   ui.update();
   if (sim.gameOver && !overShown) { overShown = true; ui.showGameOver(); }

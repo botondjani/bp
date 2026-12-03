@@ -25,13 +25,14 @@ npm run build    # dist/index.html – egyetlen önálló fájl, duplakattintás
 - Elővárosi forgalom: MÁV-fővonalak (Keleti, Nyugati, Déli) és Volán-vonalak (Kőbánya-Kispest, Örs, Árpád híd, Kelenföld) a városhatártól a pályaudvarig; reggel befelé, délután kifelé áramlanak az ingázók.
 - Kattintható: megálló/pályaudvar/városhatár, vonal, jármű, híd – mindegyik saját akciókkal.
 - 17 eseménytípus járműtípusonként (`src/sim/anomalies.ts`), mindegyikre legalább egy válasz: szerelő, rendőr, hókotrás, túlóra, pótlóbusz, tartalék jármű, bemondás.
+- Gazdaság (`src/sim/economy.ts`): fejlesztési pontok az elszállított utasok után (ideges városban kevesebb). Beszerzés előre, szállítási idővel (pótlóbusz, szerelő, rendőr, sofőr, tartalék járművek, gyorsabb kivonulás, PR, csuklós pótlóbuszok); sürgős bérlés azonnal, 90 percre, ha valamiből hiány van (a hiányzó válasz mellett jelenik meg); megállóbővítés (+50% férőhely/szint); vonalfejlesztés (új jármű, pályafelújítás +15% sebesség, nagyobb járművek +25%).
 - Sebesség 0,25×–8×.
 
 ## Mért eredmények (`npm test`, 8 seed)
 - 1 teljes játéknap hiba nélkül lefut; csúcsban az átlagos zsúfoltság > 5× az éjjelinél.
 - Minden eseménytípus előidézhető, minden válasza lefut, feloldás után minden visszaáll.
 - Lassú kezdés: az első órában ~3 enyhe esemény, az idegesség < 10%; az 5. órában már ~12 esemény óránként.
-- Beavatkozás nélkül a medián túlélés ~355 játékperc (≈ 6 perc 1×-en); bot-stratégiával ~680 (≈ 1,9×).
+- Beavatkozás nélkül a medián túlélés ~355 játékperc (≈ 6 perc 1×-en); bot-stratégiával pontköltés nélkül ~600, pontköltéssel (beszerzés, bérlés, fejlesztés) ~730.
 
 ## Egyszerűsítések
 - A szerelők/rendőrök légvonalban haladnak, a Dunán a legközelebbi nyitott hídon kelnek át (nincs utcahálózat).

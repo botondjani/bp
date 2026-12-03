@@ -92,16 +92,3 @@ export const ANNOUNCE_TEXT = [
   '{X}: Türelmüket köszönjük. Tudjuk, hogy fogytán van.',
   '{X}: A gyaloglás egészséges és környezetbarát. Tessék kipróbálni!',
 ];
-
-export const UPGRADE_TEXT: Record<string, { title: string; desc: string }> = {
-  reserve_metro: { title: 'Tartalék szerelvény', desc: '+1 tartalék metrószerelvény' },
-  reserve_tram: { title: 'Villamostartalék', desc: '+2 tartalék villamos' },
-  reserve_bus: { title: 'Buszflotta', desc: '+2 pótlóbusz és +1 tartalék busz' },
-  faster_units: { title: 'Gyorsabb szerelők', desc: 'Szerelők és rendőrök 30%-kal gyorsabbak' },
-  more_mechanics: { title: 'Új szerelőbrigád', desc: '+1 szerelő' },
-  more_police: { title: 'Rendőri támogatás', desc: '+1 rendőrjárőr' },
-  big_buses: { title: 'Csuklós buszok', desc: 'Busz- és pótlóbusz-kapacitás +40%' },
-  pr: { title: 'PR-osztály', desc: 'Utastájékoztatás gyorsabban újratölt és hatásosabb' },
-  more_drivers: { title: 'Sofőrtoborzás', desc: '+1 sofőrkeret (túlórához) és gyorsabb utánpótlás' },
-  reserve_rail: { title: 'Elővárosi tartalék', desc: '+1 pótvonat és +1 Volán betétjárat' },
-};

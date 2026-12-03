@@ -3,7 +3,8 @@ import netJson from '../data/network.json';
 import * as C from './config';
 import { buildGeom, dist, LineGeom, Mode, MODE_COLOR, MODE_NAME, Net, NetworkDef, pointAt, Vec2 } from './network';
 import { RouteLine, Routing } from './routing';
-import { ANNOUNCE_TEXT, ANOMALY_TEXT, UPGRADE_TEXT } from './texts';
+import { ANNOUNCE_TEXT, ANOMALY_TEXT } from './texts';
+import * as E from './economy';
 import { ANOMALY_DEFS, ANOMALY_MODES, AnomalyType, ResponseKind } from './anomalies';
 export type { AnomalyType, ResponseKind };
 
@@ -24,10 +25,12 @@ export interface Line {
   idx: number; id: string; name: string; mode: Mode; color: string; capacity: number; speed: number;
   stops: number[]; n: number; geom: LineGeom; blockCount: number[]; segHeat: Float64Array;
   active: boolean; temp: boolean; headway: number; speedMul: number;
+  upgSpeed: number; capMul: number;                    // vonalfejlesztések hatása
+  planned: Record<E.LineUpgrade, number>;              // megrendelt fejlesztési szintek
 }
 export interface Vehicle {
   id: number; line: number; u: number; prevU: number; k: number; dwell: number; atStop: boolean;
-  load: Float64Array; total: number; anger: number; broken: boolean; retire: 0 | 1 | 2;
+  load: Float64Array; total: number; anger: number; broken: boolean; retire: 0 | 1 | 2; rentUntil?: number;
 }
 export interface Anomaly {
   id: number; type: AnomalyType; title: string; text: string; place: string; x: number; z: number;
@@ -40,9 +43,10 @@ export interface Anomaly {
 }
 export interface Unit {
   id: number; kind: 'mechanic' | 'police'; home: Vec2; x: number; z: number; ang: number;
-  state: 'idle' | 'go' | 'work' | 'back'; path: { pts: Vec2[]; cum: number[] } | null; d: number;
-  anomaly: number | null; station: number | null; work: number;
+  state: 'idle' | 'go' | 'work' | 'back' | 'gone'; path: { pts: Vec2[]; cum: number[] } | null; d: number;
+  anomaly: number | null; station: number | null; work: number; rentUntil?: number;
 }
+export interface Order { id: number; label: string; ready: number; apply: () => void }
 export interface SimEvent { kind: 'anomaly' | 'resolved' | 'info' | 'gameover' | 'upgrade'; text: string; anomaly?: number }
 export type ReserveKey = Exclude<Mode, 'replacement'>;
 export interface SimOptions { seed?: number; anomalies?: boolean; gameOver?: boolean }
@@ -89,12 +93,18 @@ export class Sim {
   driversMax = 3;
   driverRegen = C.DRIVER_REGEN;
   private nextDriver = C.DRIVER_REGEN;
-  pendingUpgrade: string[] | null = null;
-  upgradesTaken: string[] = [];
+  // gazdaság
+  points = E.START_POINTS;
+  earnRate = 0;                // pont / játékperc (mozgóátlag)
+  orders: Order[] = [];
+  bought: Partial<Record<E.ShopKind, number>> = {};
+  stationLevel: Int8Array;
+  stationPlanned: Int8Array;
+  private rentedBuses: number[] = [];
+  private lastDelivered = 0;
   events: SimEvent[] = [];
   private nextAnomaly: number;
-  private nextUpgrade = C.UPGRADE_EVERY;
-  private ids = { v: 0, a: 0 };
+  private ids = { v: 0, a: 0, o: 0 };
   private W: number;
   private destW: Float64Array;
   private opts: Required<SimOptions>;
@@ -113,6 +123,8 @@ export class Sim {
     this.destW = new Float64Array(N);
     this.stationCap = new Float64Array(this.net.stations.map((s) => C.STATION_CAP_BASE + C.STATION_CAP_W * s.w));
     this.stationCapMul = new Float64Array(N).fill(1);
+    this.stationLevel = new Int8Array(N);
+    this.stationPlanned = new Int8Array(N);
     for (const ld of this.net.def.lines) {
       const stops = ld.stops.map((id) => this.net.st(id));
       const segs = stops.slice(0, -1).map((_, i) => ld.segments?.[String(i)] ?? {});
@@ -147,10 +159,10 @@ export class Sim {
     if (i === l.n - 1) return l.n - 1;
     return dir > 0 ? i : 2 * l.n - 2 - i;
   }
-  private lineSpeed(l: Line) { return l.speed * l.speedMul * (l.mode === 'metro' ? this.speedMul.metro : this.speedMul.surface); }
-  /** Megálló befogadóképessége (mozgólépcső-hiba csökkenti). */
-  capAt(s: number) { return this.stationCap[s] * this.stationCapMul[s]; }
-  private cycle(l: Line) { return (2 * l.geom.L) / l.speed + this.m(l) * C.DWELL; }
+  private lineSpeed(l: Line) { return l.speed * l.upgSpeed * l.speedMul * (l.mode === 'metro' ? this.speedMul.metro : this.speedMul.surface); }
+  /** Megálló befogadóképessége (bővítés növeli, mozgólépcső-hiba csökkenti). */
+  capAt(s: number) { return this.stationCap[s] * this.stationCapMul[s] * (1 + 0.5 * this.stationLevel[s]); }
+  private cycle(l: Line) { return (2 * l.geom.L) / (l.speed * l.upgSpeed) + this.m(l) * C.DWELL; }
   segTime(l: Line, seg: number) { return (l.geom.stopD[seg + 1] - l.geom.stopD[seg]) / this.lineSpeed(l); }
   isBlocked(l: Line, seg: number) { return seg < 0 || seg >= l.n - 1 || l.blockCount[seg] > 0; }
   activeVehicles(l: Line) { return this.vehicles.filter((v) => v.line === l.idx && !v.retire && !v.broken).length; }
@@ -163,9 +175,10 @@ export class Sim {
     return { x: p.x, z: p.z, ang: fwd ? p.ang : p.ang + Math.PI };
   }
 
-  private addLine(o: Omit<Line, 'idx' | 'n' | 'blockCount' | 'segHeat' | 'active' | 'speedMul'>): Line {
+  private addLine(o: Omit<Line, 'idx' | 'n' | 'blockCount' | 'segHeat' | 'active' | 'speedMul' | 'upgSpeed' | 'capMul' | 'planned'>): Line {
     const n = o.stops.length;
-    const l: Line = { ...o, idx: this.lines.length, n, blockCount: new Array(n - 1).fill(0), segHeat: new Float64Array(n - 1), active: true, speedMul: 1 };
+    const l: Line = { ...o, idx: this.lines.length, n, blockCount: new Array(n - 1).fill(0), segHeat: new Float64Array(n - 1), active: true, speedMul: 1,
+      upgSpeed: 1, capMul: 1, planned: { vehicle: 0, speed: 0, capacity: 0 } };
     this.lines.push(l);
     return l;
   }
@@ -180,7 +193,7 @@ export class Sim {
   }
   capOf(v: Vehicle) {
     const l = this.lines[v.line];
-    return l.capacity * (l.mode === 'bus' || l.mode === 'replacement' ? this.busCapMul : 1);
+    return l.capacity * l.capMul * (l.mode === 'replacement' ? this.busCapMul : 1);
   }
 
   rebuildRouting() {
@@ -228,16 +241,7 @@ export class Sim {
     this.updateUnits(dt);
     this.updateAnomalies();
     this.updateAnger(dt);
-    if (this.t >= this.nextUpgrade) {
-      this.nextUpgrade += C.UPGRADE_EVERY;
-      if (!this.pendingUpgrade) {
-        const keys = Object.keys(UPGRADE_TEXT);
-        const pick: string[] = [];
-        while (pick.length < 3) { const k = this.rng.pick(keys); if (!pick.includes(k)) pick.push(k); }
-        this.pendingUpgrade = pick;
-        this.events.push({ kind: 'upgrade', text: 'Fejlesztés választható!' });
-      }
-    }
+    this.economy(dt);
   }
 
   private demandCurve(h: number) {
@@ -703,7 +707,7 @@ export class Sim {
   private sendUnit(kind: 'mechanic' | 'police', to: Vec2): Unit | string {
     let best: Unit | null = null, bestD = Infinity, bestPath: Vec2[] | null = null;
     for (const u of this.units) {
-      if (u.kind !== kind || u.state !== 'idle') continue;
+      if (u.kind !== kind || u.state !== 'idle') continue; // a 'gone' (lejárt bérlés) sem
       const p = this.net.roadPath([u.x, u.z], to, this.closedBridges);
       if (!p) continue;
       const len = p.slice(1).reduce((s, q, i) => s + dist(p[i], q), 0);
@@ -748,6 +752,7 @@ export class Sim {
 
   private updateUnits(dt: number) {
     for (const u of this.units) {
+      if (u.state === 'idle' && u.rentUntil !== undefined && this.t >= u.rentUntil) { u.state = 'gone'; continue; }
       if (u.state === 'go' || u.state === 'back') {
         const path = u.path!;
         u.d += C.UNIT_SPEED * this.unitSpeedMul * dt;
@@ -876,27 +881,157 @@ export class Sim {
     this.stationAnger[s] *= calm; this.stationBump[s] *= calm;
   }
 
-  chooseUpgrade(key: string) {
-    if (!this.pendingUpgrade?.includes(key)) return;
-    this.pendingUpgrade = null;
-    this.upgradesTaken.push(key);
-    switch (key) {
-      case 'reserve_metro': this.reserves.metro++; break;
-      case 'reserve_tram': this.reserves.tram += 2; break;
-      case 'reserve_bus': this.busPool += 2; this.busPoolMax += 2; this.reserves.bus++; break;
-      case 'faster_units': this.unitSpeedMul *= 1.3; this.unitWorkMul *= 0.7; break;
-      case 'more_mechanics': case 'more_police': {
-        const kind = key === 'more_mechanics' ? 'mechanic' : 'police';
-        const home = this.units.find((u) => u.kind === kind)!.home;
-        this.units.push({ id: this.units.length, kind, home, x: home[0], z: home[1], ang: 0, state: 'idle', path: null, d: 0, anomaly: null, station: null, work: 0 });
-        break;
-      }
-      case 'big_buses': this.busCapMul *= 1.4; break;
-      case 'pr': this.announceCooldown *= 0.6; this.announceStrength = Math.min(0.6, this.announceStrength + 0.1); break;
-      case 'more_drivers': this.driversMax++; this.drivers++; this.driverRegen *= 0.7; break;
-      case 'reserve_rail': this.reserves.rail++; this.reserves.volan++; break;
+  // ---------- gazdaság ----------
+  private economy(dt: number) {
+    const d = this.delivered - this.lastDelivered;
+    this.lastDelivered = this.delivered;
+    const gain = (d / 100) * E.POINTS_PER_100_PAX * Math.max(0.2, 1 - this.cityAnger / 150);
+    this.points += gain;
+    this.earnRate += (gain / dt - this.earnRate) * Math.min(1, 0.05 * dt);
+    for (const o of this.orders.filter((x) => this.t >= x.ready)) {
+      o.apply();
+      this.orders.splice(this.orders.indexOf(o), 1);
+      this.events.push({ kind: 'info', text: `Megérkezett: ${o.label}.` });
     }
-    this.events.push({ kind: 'info', text: `Fejlesztés: ${UPGRADE_TEXT[key].title}` });
+    // lejárt bérlések visszaadása
+    this.rentedBuses = this.rentedBuses.filter((until) => {
+      if (this.t < until || this.busPool < 1) return true;
+      this.busPool--;
+      return false;
+    });
+    for (const v of this.vehicles) if (v.rentUntil !== undefined && this.t >= v.rentUntil && !v.retire) v.retire = 2;
+  }
+
+  private spend(price: number): string | null {
+    if (this.points < price) return `Nincs elég pont (${price} p kell, ${Math.floor(this.points)} van).`;
+    this.points -= price;
+    return null;
+  }
+
+  private order(label: string, lead: number, apply: () => void) {
+    if (lead <= 0) { apply(); this.events.push({ kind: 'info', text: `Életbe lépett: ${label}.` }); }
+    else this.orders.push({ id: this.ids.o++, label, ready: this.t + lead, apply });
+  }
+
+  private addUnit(kind: 'mechanic' | 'police', rentUntil?: number) {
+    const home = this.net.def.depots.find((d) => d.kind === kind)!;
+    this.units.push({ id: this.units.length, kind, home: [home.x, home.z], x: home.x, z: home.z, ang: 0, state: 'idle', path: null, d: 0, anomaly: null, station: null, work: 0, rentUntil });
+  }
+
+  shopPrice(kind: E.ShopKind, mode?: ReserveKey) { return kind === 'reserve' ? E.VEHICLE_PRICE[mode ?? 'bus'] : E.SHOP[kind].price; }
+
+  /** Beszerzés: a tétel a szállítási idő után érkezik meg. */
+  buy(kind: E.ShopKind, mode?: ReserveKey): string | null {
+    const item = E.SHOP[kind];
+    if (item.max !== undefined && (this.bought[kind] ?? 0) >= item.max) return 'Ebből már a maximumot megvetted.';
+    const err = this.spend(this.shopPrice(kind, mode));
+    if (err) return err;
+    this.bought[kind] = (this.bought[kind] ?? 0) + 1;
+    const label = kind === 'reserve' ? `tartalék ${MODE_NAME[mode ?? 'bus']}` : item.label.slice(2).trim().toLowerCase();
+    this.order(label, item.lead, () => {
+      switch (kind) {
+        case 'bus': this.busPool++; this.busPoolMax++; break;
+        case 'mechanic': case 'police': this.addUnit(kind); break;
+        case 'driver': this.driversMax++; this.drivers++; break;
+        case 'reserve': this.reserves[mode ?? 'bus']++; break;
+        case 'fast_units': this.unitSpeedMul *= 1.3; this.unitWorkMul *= 0.7; break;
+        case 'pr': this.announceCooldown *= 0.6; this.announceStrength = Math.min(0.6, this.announceStrength + 0.1); break;
+        case 'big_buses': this.busCapMul *= 1.5; break;
+      }
+    });
+    return null;
+  }
+
+  rentPrice(kind: E.RentKind, line?: number) {
+    if (kind === 'vehicle') { const m = this.lines[line ?? 0].mode; return m === 'replacement' ? Infinity : E.rentVehiclePrice(m); }
+    return E.RENT[kind].price;
+  }
+
+  /** Sürgős bérlés: azonnal, drágábban számolva időre vetítve, és csak ideiglenesen. arg: vonal (vehicle) vagy megálló (announce). */
+  rent(kind: E.RentKind, arg?: number): string | null {
+    if (kind === 'vehicle' && (arg === undefined || this.lines[arg].mode === 'replacement' || !this.lines[arg].active)) return 'Erre a vonalra nem bérelhető jármű.';
+    if (kind === 'announce' && arg === undefined) return 'Nincs megálló.';
+    const err = this.spend(this.rentPrice(kind, arg));
+    if (err) return err;
+    const until = this.t + E.RENT_TIME;
+    switch (kind) {
+      case 'bus': this.busPool += 2; this.rentedBuses.push(until, until); break;
+      case 'mechanic': case 'police': this.addUnit(kind, until); break;
+      case 'driver': this.drivers++; break;
+      case 'vehicle': { const v = this.spawnVehicle(arg!, 0); v.rentUntil = until; this.dirty = true; break; }
+      case 'announce': this.announceReady = this.t; return this.announce(arg!);
+    }
+    this.events.push({ kind: 'info', text: `Bérelve: ${E.RENT[kind].label.slice(2).trim()}.` });
+    return null;
+  }
+
+  /** Mit lehet bérelni, ha egy válaszhoz hiányzik az erőforrás (null: nincs hiány vagy nem bérelhető). */
+  rentFor(a: Anomaly, kind: ResponseKind): { rent: E.RentKind; arg?: number; price: number } | null {
+    if (!a.active || a.used.includes(kind) || this.canRespond(a, kind)) return null;
+    const mk = (rent: E.RentKind, arg?: number) => ({ rent, arg, price: this.rentPrice(rent, arg) });
+    switch (kind) {
+      case 'mechanic': case 'plow': return a.unit === null ? mk('mechanic') : null;
+      case 'police': return a.unit === null ? mk('police') : null;
+      case 'replacement': return a.line !== undefined ? mk('bus') : null;
+      case 'overtime': return mk('driver');
+      case 'announce': return mk('announce', a.station ?? this.nearestStation(a.x, a.z, a.line));
+      case 'boost': {
+        const l = this.boostTarget(a);
+        return l !== null ? mk('vehicle', l) : null;
+      }
+    }
+  }
+
+  /** A „tartalék jármű” válasz célvonala: az érintett vonal, ha jár; különben a legterheltebb csatlakozó vonal. */
+  private boostTarget(a: Anomaly): number | null {
+    if (a.line !== undefined && this.lines[a.line].speedMul > 0 && this.lines[a.line].mode !== 'replacement') return a.line;
+    const s = a.station ?? this.nearestStation(a.x, a.z, a.line);
+    const cand = this.lines.filter((l) => l.active && !l.temp && l.stops.includes(s) && l.speedMul > 0 && l.mode !== 'rail');
+    return cand.length ? cand.reduce((x, y) => (Math.max(...y.segHeat) > Math.max(...x.segHeat) ? y : x)).idx : null;
+  }
+
+  /** Bérlés és a válasz végrehajtása egy lépésben. */
+  rentAndRespond(aid: number, kind: ResponseKind): string | null {
+    const a = this.anomalies.find((x) => x.id === aid);
+    const opt = a && this.rentFor(a, kind);
+    if (!a || !opt) return 'Most nincs mit bérelni ehhez.';
+    const err = this.rent(opt.rent, opt.arg);
+    if (err) return err;
+    if (kind === 'announce' || kind === 'boost') { a.used.push(kind); return null; }
+    return this.respond(aid, kind);
+  }
+
+  /** Megálló bővítése: +50% befogadóképesség szintenként. */
+  upgradeStation(s: number): string | null {
+    if (this.stationPlanned[s] >= E.STATION_MAX_LEVEL) return 'A megálló már a legnagyobb.';
+    const err = this.spend(E.stationUpgradePrice(this.net.stations[s].w, this.stationPlanned[s]));
+    if (err) return err;
+    this.stationPlanned[s]++;
+    this.order(`${this.net.stations[s].name} bővítése`, E.STATION_LEAD, () => { this.stationLevel[s]++; });
+    return null;
+  }
+
+  lineUpgradePrice(line: number, kind: E.LineUpgrade) {
+    const l = this.lines[line];
+    return l.mode === 'replacement' ? Infinity : E.lineUpgradePrice(l.mode, kind, l.planned[kind]);
+  }
+
+  /** Vonalfejlesztés: új jármű, pályafelújítás (sebesség) vagy nagyobb járművek. */
+  upgradeLine(line: number, kind: E.LineUpgrade): string | null {
+    const l = this.lines[line];
+    if (l.mode === 'replacement' || l.temp) return 'Pótlóvonalat nem lehet fejleszteni.';
+    if (l.planned[kind] >= E.LINE_UPGRADE[kind].max) return 'Ez a fejlesztés már a maximumon van.';
+    const err = this.spend(this.lineUpgradePrice(line, kind));
+    if (err) return err;
+    l.planned[kind]++;
+    const what = { vehicle: 'új jármű', speed: 'pályafelújítás', capacity: 'nagyobb járművek' }[kind];
+    this.order(`${l.name}: ${what}`, E.LINE_UPGRADE[kind].lead, () => {
+      if (kind === 'vehicle') this.spawnVehicle(line, 0);
+      if (kind === 'speed') l.upgSpeed *= 1.15;
+      if (kind === 'capacity') l.capMul *= 1.25;
+      this.dirty = true;
+    });
+    return null;
   }
 }
 

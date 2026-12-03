@@ -280,7 +280,7 @@ export class View {
     // szerelők / rendőrök
     let u = 0;
     for (const un of sim.units) {
-      if (un.state === 'idle') continue;
+      if (un.state === 'idle' || un.state === 'gone') continue;
       this.q.setFromAxisAngle(this.up, -un.ang);
       this.tmpM.compose(new THREE.Vector3(un.x * S, this.ter.lineY('bus', un.x, un.z), un.z * S), this.q, new THREE.Vector3(1.6, 1.6, 1.6));
       this.units.setMatrixAt(u, this.tmpM);

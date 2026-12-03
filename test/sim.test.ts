@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Sim } from '../src/sim/sim';
 import { Bot } from '../src/sim/bot';
 import { ANOMALY_DEFS, type AnomalyType } from '../src/sim/anomalies';
+import * as E from '../src/sim/economy';
 import { DAY } from '../src/sim/config';
 
 const median = (x: number[]) => [...x].sort((a, b) => a - b)[x.length >> 1];
@@ -86,11 +87,67 @@ describe('események és válaszok', () => {
   });
 });
 
+describe('gazdaság: beszerzés, bérlés, fejlesztés', () => {
+  const fresh = (points = 2000) => { const sim = new Sim({ seed: 3, anomalies: false }); sim.points = points; return sim; };
+  const run = (sim: Sim, minutes: number) => { const end = sim.t + minutes; while (sim.t < end) sim.step(); };
+
+  it('a pontok az elszállított utasokkal nőnek', () => {
+    const sim = new Sim({ seed: 3, anomalies: false });
+    run(sim, 120);
+    expect(sim.points).toBeGreaterThan(E.START_POINTS + 50);
+  });
+  it('a vásárolt tétel a szállítási idő után érkezik; pont nélkül nem lehet venni', () => {
+    const sim = fresh();
+    const pool = sim.busPool, pts = sim.points;
+    expect(sim.buy('bus')).toBeNull();
+    expect(sim.points).toBe(pts - E.SHOP.bus.price);
+    expect(sim.busPool).toBe(pool);
+    run(sim, E.SHOP.bus.lead + 1);
+    expect(sim.busPool).toBe(pool + 1);
+    sim.points = 0;
+    expect(sim.buy('mechanic')).toMatch(/Nincs elég pont/);
+  });
+  it('a bérlés azonnali és lejár', () => {
+    const sim = fresh();
+    const pool = sim.busPool, mech = sim.units.filter((u) => u.kind === 'mechanic').length;
+    expect(sim.rent('bus')).toBeNull();
+    expect(sim.rent('mechanic')).toBeNull();
+    expect(sim.busPool).toBe(pool + 2);
+    expect(sim.units.filter((u) => u.kind === 'mechanic' && u.state === 'idle').length).toBe(mech + 1);
+    run(sim, E.RENT_TIME + 1);
+    expect(sim.busPool).toBe(pool);
+    expect(sim.units.filter((u) => u.kind === 'mechanic' && u.state !== 'gone').length).toBe(mech);
+  });
+  it('ha nincs szabad szerelő, bérléssel is reagálni lehet', () => {
+    const sim = fresh();
+    run(sim, 30);
+    for (const u of sim.units) if (u.kind === 'mechanic') u.state = 'work';
+    const a = sim.spawnAnomaly('breakdown')!;
+    expect(sim.canRespond(a, 'mechanic')).toBe(false);
+    expect(sim.rentFor(a, 'mechanic')?.rent).toBe('mechanic');
+    expect(sim.rentAndRespond(a.id, 'mechanic')).toBeNull();
+    expect(a.unit).not.toBeNull();
+  });
+  it('megállóbővítés és vonalfejlesztés hat', () => {
+    const sim = fresh(5000);
+    const s = sim.net.st('deak'), cap = sim.capAt(s);
+    const l = sim.lines.find((x) => x.id === 'M2')!;
+    const nv = sim.activeVehicles(l);
+    expect(sim.upgradeStation(s)).toBeNull();
+    for (const k of ['vehicle', 'speed', 'capacity'] as const) expect(sim.upgradeLine(l.idx, k)).toBeNull();
+    run(sim, 45);
+    expect(sim.capAt(s)).toBeCloseTo(cap * 1.5);
+    expect(sim.activeVehicles(l)).toBe(nv + 1);
+    expect(l.upgSpeed).toBeCloseTo(1.15);
+    expect(l.capMul).toBeCloseTo(1.25);
+  });
+});
+
 describe('balansz: lassú kezdés, egyre nehezebb, eszközökkel tovább bírható', () => {
   const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
-  const run = (seed: number, bot: boolean) => {
+  const run = (seed: number, bot: boolean, economy = true) => {
     const sim = new Sim({ seed });
-    const b = new Bot();
+    const b = new Bot(economy);
     let anger60 = 0;
     while (!sim.gameOver && sim.t < DAY * 2) {
       if (bot) b.act(sim);
@@ -102,6 +159,7 @@ describe('balansz: lassú kezdés, egyre nehezebb, eszközökkel tovább bírhat
   };
   const none = seeds.map((s) => run(s, false));
   const bot = seeds.map((s) => run(s, true));
+  const botNoEco = seeds.map((s) => run(s, true, false));
 
   it('lassan indul: az első órában kevés esemény és alacsony idegesség', () => {
     expect(median(none.map((r) => r.h0))).toBeLessThanOrEqual(4);
@@ -115,6 +173,9 @@ describe('balansz: lassú kezdés, egyre nehezebb, eszközökkel tovább bírhat
     expect(median(none.map((r) => r.t))).toBeLessThan(420);
   });
   it('a bot-stratégia érezhetően tovább húzza', () => {
-    expect(median(bot.map((r) => r.t))).toBeGreaterThan(median(none.map((r) => r.t)) * 1.5);
+    expect(median(botNoEco.map((r) => r.t))).toBeGreaterThan(median(none.map((r) => r.t)) * 1.5);
+  });
+  it('a pontok okos elköltése (beszerzés, bérlés, fejlesztés) még tovább húzza', () => {
+    expect(median(bot.map((r) => r.t))).toBeGreaterThan(median(botNoEco.map((r) => r.t)) * 1.1);
   });
 });

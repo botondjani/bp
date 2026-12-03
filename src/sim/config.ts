@@ -28,7 +28,6 @@ export const LOST_NORM = 150;          // ennyi elvesztett utas/perc = 1 nyomás
 export const UNIT_SPEED = 0.5;        // szerelő/rendőr km/perc
 export const ANNOUNCE_COOLDOWN = 10;
 export const BOOST_COOLDOWN = 3;
-export const UPGRADE_EVERY = 150;     // percenként fejlesztés
 
 export const ANOMALY_FIRST = 12;      // az első esemény ennyi perc után
 export const ANOMALY_MEAN0 = 20;      // kezdeti átlagos időköz (lassú kezdés)

@@ -18,6 +18,8 @@ export const loadRecords = (): Rec[] => { try { return JSON.parse(localStorage.g
 
 export interface Controls { speed: number; paused: boolean }
 export const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
+/** Kis képernyő (telefon): ugyanaz a feltétel, mint a CSS-ben. */
+const compact = () => matchMedia('(max-width: 900px), (max-height: 500px)').matches;
 const RESPOND_SAY: Record<ResponseKind, string> = {
   mechanic: 'A szerelő elindult. Kérjük, ne dudáljanak rá.',
   police: 'A rendőrség úton van. Kérjük, maradjanak nyugodtak, vagy legalább csendesek.',
@@ -56,6 +58,12 @@ export class UI {
     $('draftbar').addEventListener('pointerdown', (e) => this.onAction(e));
     $('pins').addEventListener('pointerdown', (e) => this.onAction(e));
     $('shop').addEventListener('pointerdown', (e) => this.onAction(e));
+    // kis képernyőn az eseménylista egy gomb mögé kerül
+    $('sideToggle').addEventListener('click', () => {
+      document.body.classList.toggle('side-open');
+      $('sideToggle').classList.remove('alert');
+      if (document.body.classList.contains('side-open')) this.selected = null;
+    });
     $('tickerText').addEventListener('animationend', () => { this.tickerBusy = false; });
     this.say('Jó reggelt, diszpécser! A város magától működik. Egyelőre.');
   }
@@ -64,7 +72,7 @@ export class UI {
     $('hud').innerHTML = `
       <div class="meter"><div class="meterlabel">Városi idegesség <b id="angerTxt">0%</b></div><div class="bar"><div id="angerBar"></div></div></div>
       <div class="hudbox"><div id="clock">—</div><div class="sub" id="phase"></div></div>
-      <div class="hudbox"><div id="score">0</div><div class="sub">pontszám · rekord <span id="best">0</span></div></div>
+      <div class="hudbox scorebox"><div id="score">0</div><div class="sub">pontszám · rekord <span id="best">0</span></div></div>
       <div class="hudbox money"><div id="money">💰 0</div><div class="sub" id="earn">fejlesztési pont</div></div>
       <div class="hudbox res" id="res"></div>
       <div class="hudbox btns">
@@ -116,7 +124,7 @@ export class UI {
       return;
     }
     this.selected = p;
-    if (p) sfx.click();
+    if (p) { sfx.click(); if (compact()) document.body.classList.remove('side-open'); }
   }
 
   // ---------- gombok (delegálva) ----------
@@ -189,6 +197,7 @@ export class UI {
         const a = this.sim.anomalies.find((x) => x.id === e.anomaly)!;
         this.say(`${a.title.toUpperCase()}: ${e.text}`);
         this.popCard(a);
+        if (!document.body.classList.contains('side-open')) $('sideToggle').classList.add('alert');
       } else if (e.kind === 'resolved') { sfx.resolved(); this.say(e.text); }
       else if (e.kind === 'info') this.say(e.text);
     }
@@ -237,7 +246,7 @@ export class UI {
       const far = this.view.camDistance();
       for (let s = 0; s < sim.N; s++) {
         const c = sim.waitTotal[s] / sim.stationCap[s];
-        const show = c > 0.35 || far < 380 || (this.selected?.kind === 'station' && this.selected.idx === s);
+        const show = c > (compact() ? 0.6 : 0.35) || far < (compact() ? 200 : 380) || (this.selected?.kind === 'station' && this.selected.idx === s);
         const d = this.labels[s];
         if (!show) { d.style.display = 'none'; continue; }
         const st = sim.net.stations[s];
@@ -290,17 +299,27 @@ export class UI {
     const sim = this.sim;
     const act = sim.anomalies.filter((a) => a.active);
     const temps = sim.lines.filter((l) => l.temp && l.active);
-    const sig = act.map((a) => `${a.id}:${a.unit}:${Math.ceil(a.end - sim.t)}:${a.unit !== null ? sim.units[a.unit].state : ''}:${a.used.join()}:${ANOMALY_DEFS[a.type].responses.map((k) => +sim.canRespond(a, k) + '' + +((sim.rentFor(a, k)?.price ?? Infinity) <= sim.points)).join('')}`).join('|') + '#' + temps.map((l) => l.idx).join(',') + sim.busPool;
+    // a visszaszámlálót helyben frissítjük; újrarajzolás csak tényleges változáskor (különben a gombok „elugranak” az ujj alól)
+    for (const el of $('side').querySelectorAll<HTMLElement>('[data-left]')) {
+      const a = sim.anomalies.find((x) => x.id === Number(el.dataset.left));
+      if (a) el.textContent = `~${Math.max(0, Math.ceil(a.end - sim.t))}p`;
+    }
+    for (const el of $('side').querySelectorAll<HTMLElement>('[data-work]')) {
+      const u = sim.units[Number(el.dataset.work)];
+      if (u) el.textContent = u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`;
+    }
+    const sig = act.map((a) => `${a.id}:${a.unit}:${a.unit !== null && sim.units[a.unit].state === 'go' ? 'go' : 'w'}:${a.used.join()}:${ANOMALY_DEFS[a.type].responses.map((k) => +sim.canRespond(a, k) + '' + +((sim.rentFor(a, k)?.price ?? Infinity) <= sim.points)).join('')}`).join('|') + '#' + temps.map((l) => l.idx).join(',') + sim.busPool;
     if (sig === this.sideSig) return;
     this.sideSig = sig;
     const card = (a: Anomaly) => {
       const left = Math.max(0, Math.ceil(a.end - sim.t));
       const action = this.anomalyActions(a);
       return `<div class="card ${a.type}" data-act="fly" data-id="${a.id}">
-        <div class="ct">${ICON[a.type]} <b>${esc(a.title)}</b><span class="left">~${left}p</span></div>
+        <div class="ct">${ICON[a.type]} <b>${esc(a.title)}</b><span class="left" data-left="${a.id}">~${left}p</span></div>
         <div class="cp">${esc(a.place)} · <i>${ANOMALY_DEFS[a.type].group}</i></div>
         <div class="ca">${action}</div></div>`;
     };
+    $('sideCount').textContent = String(act.length);
     $('side').innerHTML = `<h3>Aktív események (${act.length})</h3>` +
       (act.length ? act.map(card).join('') : '<div class="empty">Minden rendben. Gyanús.</div>') +
       (temps.length ? `<h3>Pótlóbusz-vonalak</h3>` + temps.map((l) => `<div class="card repl"><b>${l.name}</b> ${esc(l.stops.map((s) => sim.net.stations[s].name).join(' – '))}
@@ -310,6 +329,7 @@ export class UI {
   private updateInfo() {
     const sim = this.sim, p = this.selected, el = $('info');
     this.view.highlight = p?.kind === 'line' ? p.idx : p?.kind === 'vehicle' ? sim.vehicles.find((v) => v.id === p.id)?.line ?? -1 : -1;
+    document.body.classList.toggle('info-open', !!p);
     if (!p) { el.classList.add('hidden'); return; }
     el.classList.remove('hidden');
     let html = '';
@@ -408,7 +428,7 @@ export class UI {
     const u = a.unit !== null ? sim.units[a.unit] : null;
     return ANOMALY_DEFS[a.type].responses.map((k) => {
       const unitKind = k === 'mechanic' || k === 'police' || k === 'plow';
-      if (unitKind && u) return `<span class="status">${u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`}</span>`;
+      if (unitKind && u) return `<span class="status" data-work="${u.id}">${u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`}</span>`;
       if (a.used.includes(k)) return `<span class="done">✓ ${RESPONSE_LABEL[k].slice(2).trim()}</span>`;
       const ok = sim.canRespond(a, k);
       const btn = `<button data-act="respond" data-id="${a.id}" data-r="${k}" title="${RESPONSE_HINT[k]}" ${ok ? '' : 'disabled'}>${RESPONSE_LABEL[k]}</button>`;

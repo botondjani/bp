@@ -8,6 +8,8 @@ import { Terrain, WATER_Y } from './terrain';
 import { buildVehicle } from './vehicles';
 
 const BOATS = 7;
+/** Érintőképernyős eszköz (telefon, tablet). */
+export const TOUCH = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
 export type Pick = { kind: 'station'; idx: number } | { kind: 'vehicle'; id: number } | { kind: 'line'; idx: number } | { kind: 'bridge'; id: string } | null;
 
@@ -74,14 +76,16 @@ export class View {
 
   constructor(private canvas: HTMLCanvasElement, private sim: Sim) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
-    this.renderer.shadowMap.enabled = true;
+    // telefonon kisebb felbontás és árnyék nélkül a folyamatos képfrissítésért
+    this.renderer.setPixelRatio(Math.min(TOUCH ? 1.5 : 2, window.devicePixelRatio));
+    this.renderer.shadowMap.enabled = !TOUCH;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.camera = new THREE.PerspectiveCamera(45, 1, 5, 8000);
     this.camera.position.set(40, 430, 420);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.target.set(20, 0, -60);
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+    this.controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
     this.controls.screenSpacePanning = false;
     this.controls.enableDamping = true;
     this.controls.minDistance = 40;
@@ -217,7 +221,7 @@ export class View {
     // közelítő találat megállóra (kis zoomnál nehéz eltalálni)
     const p = ray.intersectObjects(this.city.ground, false)[0]?.point ?? ray.ray.intersectPlane(new THREE.Plane(this.up, 0), new THREE.Vector3());
     if (p) {
-      let best = -1, bd = Math.max(4, this.camDistance() * 0.012);
+      let best = -1, bd = Math.max(TOUCH ? 7 : 4, this.camDistance() * (TOUCH ? 0.025 : 0.012));
       this.sim.net.stations.forEach((s, i) => { const d = Math.hypot(s.x * S - p.x, s.z * S - p.z); if (d < bd) { bd = d; best = i; } });
       if (best >= 0) return { kind: 'station', idx: best };
     }

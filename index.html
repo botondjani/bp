@@ -2,7 +2,10 @@
 <html lang="hu">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0c1620" />
   <title>Budapest Káosz</title>
 </head>
 <body>
@@ -11,6 +14,7 @@
   <div id="pins"></div>
   <div id="hud"></div>
   <div id="side"></div>
+  <button id="sideToggle">⚠️ <b id="sideCount">0</b></button>
   <div id="info" class="hidden"></div>
   <div id="draftbar" class="hidden"></div>
   <div id="shop" class="hidden"></div>
@@ -22,7 +26,7 @@
       <h1>Budapest Káosz</h1>
       <p class="lead">Te vagy az éjjel-nappali diszpécser. A város magától működik – amíg nem. Tartsd kordában az utasok idegességét!</p>
       <ul>
-        <li><b>Kamera:</b> bal gomb húzás = pásztázás, görgő = zoom, jobb gomb = forgatás.</li>
+        <li><b>Kamera:</b> bal gomb húzás = pásztázás, görgő = zoom, jobb gomb = forgatás. <b>Telefonon:</b> egy ujj = mozgatás, két ujj = nagyítás és forgatás, koppintás = kijelölés, ⚠️ gomb = események.</li>
         <li><b>Járművek:</b> <span class="lg" style="background:#8e44ad"></span>metró <span class="lg" style="background:#ffd200"></span>villamos <span class="lg" style="background:#e2231a"></span>troli <span class="lg" style="background:#1e6fd9"></span>busz <span class="lg" style="background:#ff8c1a"></span>Volánbusz <span class="lg" style="background:#55626f"></span>vonat <span class="lg" style="background:#00b3b3"></span>pótlóbusz</li>
         <li><b>Telítettség:</b> a járművek alatti pulzáló folt, a megálló oszlopa és a vonal színe zöld → sárga → narancs → piros.</li>
         <li><b>Kattints bármire:</b> megállóra, pályaudvarra, vonalra, járműre, hídra – mindegyiknek saját akciói vannak.</li>

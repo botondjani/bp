@@ -11,14 +11,23 @@ const view = new View(document.getElementById('c') as HTMLCanvasElement, sim);
 const ctl: Controls = { speed: 1, paused: true };
 const ui = new UI(sim, view, ctl);
 
-// kattintás vs. húzás megkülönböztetése
+// kattintás/koppintás vs. húzás és kétujjas mozdulat megkülönböztetése
 const canvas = view.renderer.domElement;
-let down: [number, number] | null = null;
-canvas.addEventListener('pointerdown', (e) => { if (e.button === 0) down = [e.clientX, e.clientY]; });
-canvas.addEventListener('pointerup', (e) => {
-  if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) ui.onPick(view.pick(e.clientX, e.clientY));
-  down = null;
+const active = new Set<number>();
+let down: [number, number] | null = null, multi = false;
+canvas.addEventListener('pointerdown', (e) => {
+  active.add(e.pointerId);
+  if (active.size > 1) multi = true;
+  if (e.button === 0 && active.size === 1) down = [e.clientX, e.clientY];
 });
+const release = (e: PointerEvent, tap: boolean) => {
+  const tol = e.pointerType === 'touch' ? 10 : 5;
+  if (tap && down && !multi && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < tol) ui.onPick(view.pick(e.clientX, e.clientY));
+  active.delete(e.pointerId);
+  if (active.size === 0) { down = null; multi = false; }
+};
+canvas.addEventListener('pointerup', (e) => release(e, true));
+canvas.addEventListener('pointercancel', (e) => release(e, false));
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 const best = loadRecords()[0];

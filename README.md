@@ -11,7 +11,7 @@ npm run build    # dist/index.html – egyetlen önálló fájl, duplakattintás
 ```
 
 ## Szerkezet
-- `src/data/network.json` – kitalált, egyszerűsített hálózat (53 megálló, 4 metró, 4 villamos, 4 busz, 7 híd), km-koordinátákkal.
+- `src/data/network.json` – kitalált, egyszerűsített hálózat (61 csomópont, 4 metró, 4 villamos, 2 troli, 4 busz, 3 vasút, 4 Volán, 7 híd, városhatár), km-koordinátákkal.
 - `src/sim/` – tiszta logika, DOM nélkül: fix lépésköz (10 tick/s, 1 valós mp = 1 játékperc), aggregált utasok (megálló × célmegálló), legrövidebb út átszállással (Dijkstra), anomáliák, eszközök, `bot.ts` a tesztekhez. Hangolás: `config.ts`.
 - `src/render/` – Three.js: vonal-hőtérkép, InstancedMesh járművek/megállók/épületek, nappal–éjszaka.
   - `terrain.ts` – domborzat: sík Pest, dombos Buda (Vár-hegy, Gellért-hegy, Rózsadomb, Budai-hegyek); a metró a Duna alatt alagútban halad.
@@ -20,10 +20,18 @@ npm run build    # dist/index.html – egyetlen önálló fájl, duplakattintás
   - `kit.ts` – a sok kis alakzatot egyetlen csúcsszínezett mesh-be fűzi (kevés draw call).
 - `src/ui/` – HTML overlay: HUD, eseménylista, infópanel, BKV INFO sáv, modálok, WebAudio hangok.
 
+## Játékmenet röviden
+- Járműtípusok: metró (lila), villamos (sárga), troli (piros), busz (kék), Volánbusz (narancs), vonat (szürke), pótlóbusz (türkiz).
+- Elővárosi forgalom: MÁV-fővonalak (Keleti, Nyugati, Déli) és Volán-vonalak (Kőbánya-Kispest, Örs, Árpád híd, Kelenföld) a városhatártól a pályaudvarig; reggel befelé, délután kifelé áramlanak az ingázók.
+- Kattintható: megálló/pályaudvar/városhatár, vonal, jármű, híd – mindegyik saját akciókkal.
+- 17 eseménytípus járműtípusonként (`src/sim/anomalies.ts`), mindegyikre legalább egy válasz: szerelő, rendőr, hókotrás, túlóra, pótlóbusz, tartalék jármű, bemondás.
+- Sebesség 0,25×–8×.
+
 ## Mért eredmények (`npm test`, 8 seed)
 - 1 teljes játéknap hiba nélkül lefut; csúcsban az átlagos zsúfoltság > 5× az éjjelinél.
-- Beavatkozás nélkül a medián túlélés ~200 játékperc (≈ 3,3 perc 1×-en).
-- Bot-stratégiával (kiküldés, pótlóbusz, bemondás, sűrítés, fejlesztések) ~450 játékperc (≈ 2,2×).
+- Minden eseménytípus előidézhető, minden válasza lefut, feloldás után minden visszaáll.
+- Lassú kezdés: az első órában ~3 enyhe esemény, az idegesség < 10%; az 5. órában már ~12 esemény óránként.
+- Beavatkozás nélkül a medián túlélés ~355 játékperc (≈ 6 perc 1×-en); bot-stratégiával ~680 (≈ 1,9×).
 
 ## Egyszerűsítések
 - A szerelők/rendőrök légvonalban haladnak, a Dunán a legközelebbi nyitott hídon kelnek át (nincs utcahálózat).

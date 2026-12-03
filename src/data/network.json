@@ -72,10 +72,17 @@
   },
   "island": [[-0.66, -1.8], [-0.5, -2.1], [-0.36, -2.8], [-0.31, -3.6], [-0.38, -4.3], [-0.47, -4.38], [-0.56, -3.6], [-0.63, -2.8], [-0.74, -2.1]],
   "landmarks": [
-    { "id": "parlament", "name": "Országház", "x": -0.62, "z": -1.25 },
-    { "id": "bazilika", "name": "Szent István-bazilika", "x": -0.04, "z": -0.33 },
-    { "id": "gellerthegy", "name": "Gellért-hegy", "x": -0.95, "z": 1.3 },
-    { "id": "var", "name": "Budavári Palota", "x": -1.2, "z": 0.25 }
+    { "id": "parlament", "name": "Országház", "x": -0.56, "z": -1.27, "r": 0.17 },
+    { "id": "bazilika", "name": "Szent István-bazilika", "x": -0.04, "z": -0.33, "r": 0.09 },
+    { "id": "gellerthegy", "name": "Gellért-hegy", "x": -0.8, "z": 1.22, "r": 0.38 },
+    { "id": "var", "name": "Budavári Palota", "x": -1.15, "z": 0.2, "r": 0.15 },
+    { "id": "matyas", "name": "Mátyás-templom és Halászbástya", "x": -1.5, "z": -0.42, "r": 0.12 },
+    { "id": "hosok", "name": "Hősök tere", "x": 1.66, "z": -2.0, "r": 0.17 },
+    { "id": "nyugati_pu", "name": "Nyugati pályaudvar", "x": 0.36, "z": -1.42, "r": 0.14 },
+    { "id": "keleti_pu", "name": "Keleti pályaudvar", "x": 2.25, "z": -0.5, "r": 0.2 },
+    { "id": "vasarcsarnok", "name": "Nagy Vásárcsarnok", "x": 0.56, "z": 1.2, "r": 0.1 },
+    { "id": "zsinagoga", "name": "Dohány utcai zsinagóga", "x": 0.55, "z": 0.3, "r": 0.08 },
+    { "id": "viztorony", "name": "Margitszigeti víztorony", "x": -0.42, "z": -2.75, "r": 0.03 }
   ],
   "depots": [
     { "id": "garazs_buda", "kind": "mechanic", "name": "Kelenföldi garázs", "x": -2.2, "z": 3.0 },
@@ -105,7 +112,7 @@
       "segments": { "3": { "bridge": "szabadsag" } } },
     { "id": "B7", "name": "7", "mode": "bus", "color": "#009ee3", "capacity": 70, "speed": 0.3, "headway": 5,
       "stops": ["keleti", "blaha", "astoria", "ferenciek", "dobrentei", "moricz", "kelenfold"],
-      "segments": { "3": { "bridge": "erzsebet" } } },
+      "segments": { "3": { "bridge": "erzsebet" }, "4": { "via": [[-1.35, 0.9], [-1.3, 1.95]] } } },
     { "id": "B16", "name": "16", "mode": "bus", "color": "#2f7fd8", "capacity": 70, "speed": 0.28, "headway": 4,
       "stops": ["deak", "szechenyi_ter", "clark", "disz", "szell"],
       "segments": { "1": { "bridge": "lanchid" } } },
@@ -113,6 +120,7 @@
       "stops": ["nyugati", "jaszai", "sziget_del", "sziget_eszak", "gonczarpad"],
       "segments": { "1": { "bridge": "margit", "via": [[-0.22, -1.66], [-0.66, -1.74]] }, "3": { "bridge": "arpad", "via": [[-0.44, -4.12], [0.35, -3.9]] } } },
     { "id": "B86", "name": "86", "mode": "bus", "color": "#3b6fb5", "capacity": 70, "speed": 0.3, "headway": 6,
-      "stops": ["florian", "margit_buda", "batthyany", "clark", "dobrentei", "gellert"] }
+      "stops": ["florian", "margit_buda", "batthyany", "clark", "dobrentei", "gellert"],
+      "segments": { "4": { "via": [[-0.66, 0.83], [-0.12, 1.43]] } } }
   ]
 }

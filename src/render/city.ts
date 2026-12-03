@@ -1,7 +1,9 @@
-// Statikus low-poly Budapest: talaj, Duna, Margit-sziget, hidak, épületek, tájékozódási pontok.
+// Statikus low-poly Budapest: domborzat két parttal, Duna rakpartokkal, Margit-sziget, épületek, ikonikus épületek, hidak.
 import * as THREE from 'three';
 import type { Sim } from '../sim/sim';
 import type { Vec2 } from '../sim/network';
+import { buildLandmarks } from './landmarks';
+import { GELLERT, Terrain, WATER_Y } from './terrain';
 
 export const S = 100; // 1 km = 100 egység
 
@@ -10,201 +12,185 @@ const flat = (color: number | string, extra: THREE.MeshLambertMaterialParameters
 
 export interface City {
   group: THREE.Group;
+  terrain: Terrain;
   bridges: Map<string, THREE.Mesh[]>;
-  ground: THREE.Mesh;
+  ground: THREE.Mesh[];
+  groundMat: THREE.MeshLambertMaterial;
   buildingMat: THREE.MeshLambertMaterial;
+  water: THREE.Mesh;
 }
+
+const Z0 = -14, Z1 = 14, DZ = 0.05;
 
 export function buildCity(sim: Sim): City {
   const g = new THREE.Group();
   const net = sim.net;
+  const ter = new Terrain(net);
+  const bankW = (z: number) => net.riverX(z) - ter.hw(z);
+  const bankE = (z: number) => net.riverX(z) + ter.hw(z);
 
-  // talaj
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), flat(0xd9d3c3));
-  ground.rotation.x = -Math.PI / 2;
-  g.add(ground);
-
-  // parkok
-  const park = (x: number, z: number, w: number, d: number, rot = 0) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w * S, d * S), flat(0x9cc98a));
-    m.rotation.set(-Math.PI / 2, 0, rot);
-    m.position.set(x * S, 0.05, z * S);
-    g.add(m);
-  };
-  park(2.35, -2.0, 1.0, 0.9, 0.4);   // Városliget
-  park(3.75, 2.7, 1.1, 0.8);         // Népliget
-  park(-0.95, 1.35, 0.9, 0.7);       // Gellért-hegy alja
-
-  // Duna szalag
-  const pos: number[] = [];
-  const idx: number[] = [];
-  let n = 0;
-  for (let z = -13; z <= 13.001; z += 0.08) {
-    const cx = net.riverX(z);
-    const hw = smoothHW(sim, z);
-    pos.push((cx - hw) * S, 0.1, z * S, (cx + hw) * S, 0.1, z * S);
-    if (n > 0) { const a = (n - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
-    n++;
-  }
-  const rg = new THREE.BufferGeometry();
-  rg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  rg.setIndex(idx);
-  rg.computeVertexNormals();
-  g.add(new THREE.Mesh(rg, flat(0x4f8fc0, { side: THREE.DoubleSide })));
-
-  // Margit-sziget
-  const shape = new THREE.Shape(net.def.island.map(([x, z]) => new THREE.Vector2(x * S, -z * S)));
-  const isl = new THREE.Mesh(new THREE.ShapeGeometry(shape), flat(0x86bf6f));
-  isl.rotation.x = -Math.PI / 2;
-  isl.position.y = 0.2;
-  g.add(isl);
-  // fák a szigeten
-  const treeGeo = new THREE.ConeGeometry(2.2, 6, 5);
-  const trees = new THREE.InstancedMesh(treeGeo, flat(0x3f7f3a), 60);
-  const m4 = new THREE.Matrix4();
-  for (let i = 0; i < 60; i++) {
-    const z = -1.95 - (i / 60) * 2.3;
-    const cx = net.riverX(z) + 0.1 * Math.sin(i * 2.3);
-    m4.makeTranslation((cx + 0.04 * Math.cos(i * 5.1)) * S, 3, z * S);
-    trees.setMatrixAt(i, m4);
-  }
-  g.add(trees);
-
-  // hidak
-  const bridges = new Map<string, THREE.Mesh[]>();
-  for (const b of net.bridges) {
-    const pts: Vec2[] = b.mid ? [b.a, b.mid, b.b] : [b.a, b.b];
-    const parts: THREE.Mesh[] = [];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const deck = box(pts[i], pts[i + 1], 3.2, 0.8, 1.3, flat(0x8a8f96));
-      g.add(deck); parts.push(deck);
-    }
-    if (b.id === 'lanchid') { // két kőkapu
-      for (const t of [0.25, 0.75]) {
-        const p = lerp2(b.a, b.b, t);
-        const tower = new THREE.Mesh(new THREE.BoxGeometry(2.4, 9, 4.6), flat(0xc9b38a));
-        tower.position.set(p[0] * S, 4.5, p[1] * S);
-        g.add(tower);
+  // ---- domborzat: budai és pesti part külön sávként, a meder üresen marad
+  const groundMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const URBAN = new THREE.Color(0xd9d3c3), GREEN = new THREE.Color(0x8fb779), FOREST = new THREE.Color(0x6f9a5e), CASTLE = new THREE.Color(0xd3c7a6);
+  const budaD: number[] = [];
+  for (let d = 0; d < 3.2; d += 0.04) budaD.push(d);
+  budaD.push(3.6, 4.2, 5, 6, 7.5, 9.5, 12, 16);
+  const pestD = [0, 0.03, 0.3, 1, 2, 4, 7, 11, 16, 22];
+  const strip = (side: -1 | 1, ds: number[]) => {
+    const pos: number[] = [], col: number[] = [], idx: number[] = [];
+    const rows = Math.round((Z1 - Z0) / DZ) + 1, cols = ds.length;
+    const c = new THREE.Color();
+    for (let r = 0; r < rows; r++) {
+      const z = Z0 + r * DZ;
+      const b = side < 0 ? bankW(z) : bankE(z);
+      for (const d of ds) {
+        const x = b + side * d;
+        const h = side < 0 ? ter.h(x, z) : 0;
+        pos.push(x * S, h, z * S);
+        if (ter.castleF(x, z) > 0.6) c.copy(CASTLE);
+        else c.copy(URBAN).lerp(GREEN, Math.min(1, Math.max(0, (h - 2) / 5))).lerp(FOREST, Math.min(1, Math.max(0, (h - 9) / 10)));
+        if (d < 0.025) c.setHex(0x8d8a82); // rakparti út
+        col.push(c.r, c.g, c.b);
       }
     }
-    bridges.set(b.id, parts);
-  }
-
-  // dombok
-  const hill = (x: number, z: number, r: number, h: number, color = 0x7fae6a) => {
-    const m = new THREE.Mesh(new THREE.ConeGeometry(r * S, h, 9, 2), flat(color));
-    m.position.set(x * S, h / 2, z * S);
+    for (let r = 0; r < rows - 1; r++) for (let j = 0; j < cols - 1; j++) {
+      const a = r * cols + j, b = a + 1, c2 = a + cols, d = c2 + 1;
+      if (side < 0) idx.push(a, b, c2, b, d, c2); else idx.push(a, c2, b, b, c2, d);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, groundMat);
     g.add(m);
     return m;
   };
-  hill(-0.95, 1.3, 0.38, 26);              // Gellért-hegy
-  const statue = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 1, 6, 6), flat(0xdddddd));
-  statue.position.set(-0.95 * S, 29, 1.3 * S);
-  g.add(statue);
-  const castleHill = new THREE.Mesh(new THREE.BoxGeometry(0.22 * S, 8, 0.75 * S), flat(0x8fb27a));
-  castleHill.position.set(-1.25 * S, 4, -0.1 * S);
-  castleHill.rotation.y = 0.15;
-  g.add(castleHill);
-  hill(-3.8, -1.7, 1.1, 22, 0x9dbb84);     // Budai-hegyek
-  hill(-4.0, 1.7, 0.9, 18, 0x9dbb84);
+  const ground = [strip(-1, budaD), strip(1, pestD)];
 
-  // Budavári Palota
-  const palace = new THREE.Group();
-  palace.add(mk(new THREE.BoxGeometry(14, 7, 5), 0xd8c9a3, 0, 3.5, 0));
-  palace.add(mk(new THREE.CylinderGeometry(2.4, 2.8, 4, 8), 0x6f9a87, 0, 8.5, 0));
-  palace.add(mk(new THREE.SphereGeometry(2.4, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), 0x6f9a87, 0, 10.5, 0));
-  palace.position.set(-1.2 * S, 8, 0.25 * S);
-  palace.rotation.y = 0.2;
-  g.add(palace);
-
-  // Parlament
-  const parl = new THREE.Group();
-  parl.add(mk(new THREE.BoxGeometry(5, 5, 26), 0xeee6d2, 0, 2.5, 0));
-  parl.add(mk(new THREE.BoxGeometry(5.5, 2, 26.5), 0xb0463b, 0, 6, 0));
-  parl.add(mk(new THREE.CylinderGeometry(3, 3.4, 5, 10), 0xeee6d2, 0, 7.5, 0));
-  parl.add(mk(new THREE.ConeGeometry(3.4, 7, 10), 0xb0463b, 0, 13.5, 0));
-  for (const dz of [-9, -4, 4, 9]) parl.add(mk(new THREE.ConeGeometry(0.7, 5, 6), 0xeee6d2, 0, 8.5, dz));
-  const pl = net.def.landmarks.find((l) => l.id === 'parlament')!;
-  parl.position.set(pl.x * S, 0, pl.z * S);
-  parl.rotation.y = 0.3;
-  g.add(parl);
-
-  // Bazilika
-  const baz = new THREE.Group();
-  baz.add(mk(new THREE.BoxGeometry(8, 6, 11), 0xe3d7bd, 0, 3, 0));
-  baz.add(mk(new THREE.CylinderGeometry(2.6, 2.6, 4, 10), 0xe3d7bd, 0, 8, 0));
-  baz.add(mk(new THREE.SphereGeometry(2.8, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), 0x5e8a74, 0, 10, 0));
-  for (const dx of [-3, 3]) {
-    baz.add(mk(new THREE.BoxGeometry(2, 10, 2), 0xe3d7bd, dx, 5, 5));
-    baz.add(mk(new THREE.ConeGeometry(1.4, 3, 4), 0x5e8a74, dx, 11.5, 5));
+  // ---- Duna: vízfelszín + kőből rakott rakpartfalak mindkét oldalon
+  const wpos: number[] = [], widx: number[] = [], qpos: number[] = [], qidx: number[] = [];
+  let n = 0;
+  for (let z = Z0; z <= Z1 + 1e-9; z += DZ) {
+    const w = bankW(z), e = bankE(z);
+    wpos.push(w * S, WATER_Y, z * S, e * S, WATER_Y, z * S);
+    qpos.push(w * S, 0.02, z * S, w * S, WATER_Y - 0.5, z * S, e * S, 0.02, z * S, e * S, WATER_Y - 0.5, z * S);
+    if (n > 0) {
+      const a = (n - 1) * 2; widx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      const q = (n - 1) * 4; qidx.push(q, q + 1, q + 4, q + 1, q + 5, q + 4, q + 2, q + 6, q + 3, q + 3, q + 6, q + 7);
+    }
+    n++;
   }
-  const bl = net.def.landmarks.find((l) => l.id === 'bazilika')!;
-  baz.position.set(bl.x * S, 0, bl.z * S);
-  g.add(baz);
+  const mk = (pos: number[], idx: number[], mat: THREE.Material) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, mat);
+  };
+  const water = mk(wpos, widx, new THREE.MeshPhongMaterial({ color: 0x3f7fae, shininess: 80, specular: 0x9fc4e0, flatShading: true, side: THREE.DoubleSide }));
+  g.add(water);
+  g.add(mk(qpos, qidx, flat(0xb7aa8f, { side: THREE.DoubleSide })));
+  // hullámfodrok (statikus, halvány csíkok)
+  const ripple = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.8, 0.18).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xa9cbe3, transparent: true, opacity: 0.5 }), 500);
+  const m4 = new THREE.Matrix4();
+  const rnd = mulberry(7);
+  for (let i = 0; i < 500; i++) {
+    const z = Z0 + 1 + rnd() * (Z1 - Z0 - 2);
+    const x = net.riverX(z) + (rnd() * 2 - 1) * ter.hw(z) * 0.85;
+    m4.makeTranslation(x * S, WATER_Y + 0.05, z * S);
+    ripple.setMatrixAt(i, ter.onIsland(x, z) ? new THREE.Matrix4().makeScale(0, 0, 0) : m4);
+  }
+  g.add(ripple);
 
-  // épületek (InstancedMesh)
+  // ---- Margit-sziget (kiemelkedő, partfallal)
+  const shape = new THREE.Shape(net.def.island.map(([x, z]) => new THREE.Vector2(x * S, -z * S)));
+  const isl = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.2 - WATER_Y + 0.5, bevelEnabled: false }), flat(0x86bf6f));
+  isl.rotation.x = -Math.PI / 2;
+  isl.position.y = WATER_Y - 0.5;
+  g.add(isl);
+
+  // ---- parkok a pesti oldalon
+  const park = (x: number, z: number, w: number, d: number, rot = 0) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w * S, d * S), flat(0x9cc98a));
+    m.rotation.set(-Math.PI / 2, 0, rot);
+    m.position.set(x * S, 0.06, z * S);
+    g.add(m);
+  };
+  park(2.45, -2.15, 1.0, 0.9, 0.4);  // Városliget
+  park(3.75, 2.7, 1.1, 0.8);         // Népliget
+
+  // ---- ikonikus épületek és hidak
+  const lm = buildLandmarks(net, ter);
+  g.add(lm.mesh);
+  for (const parts of lm.decks.values()) for (const p of parts) g.add(p);
+
+  // ---- épületek és fák
   const segs: [Vec2, Vec2][] = [];
   for (const l of sim.lines) for (let i = 1; i < l.geom.pts.length; i++) segs.push([l.geom.pts[i - 1], l.geom.pts[i]]);
   const avoid: [number, number, number][] = [
-    ...net.def.landmarks.map((l) => [l.x, l.z, 0.22] as [number, number, number]),
-    [2.35, -2.0, 0.55], [3.75, 2.7, 0.6], [-3.6, -1.6, 1.25], [-3.9, 1.6, 1.05], [-1.25, -0.1, 0.35],
+    ...net.def.landmarks.filter((l) => l.id !== 'gellerthegy').map((l) => [l.x, l.z, l.r] as [number, number, number]),
+    [2.45, -2.15, 0.55], [3.75, 2.7, 0.6],
   ];
-  const rnd = mulberry(42);
+  const nearLine = (x: number, z: number, r: number) => segs.some(([a, b]) => segDist(x, z, a, b) < r);
+  const bRnd = mulberry(42);
   const mats: THREE.Matrix4[] = [];
+  const roofMats: THREE.Matrix4[] = [];
   const cols: THREE.Color[] = [];
-  const step = 0.11;
-  for (let x = -4.5; x <= 7.8; x += step) for (let z = -7.6; z <= 4.8; z += step) {
-    const px = x + (rnd() - 0.5) * 0.03, pz = z + (rnd() - 0.5) * 0.03;
-    const r = Math.hypot(px - 0.3, pz + 0.3);
-    const dens = r < 2.2 ? 0.9 : r < 4 ? 0.65 : 0.35;
-    if (rnd() > dens) continue;
-    if (Math.abs(px - net.riverX(pz)) < smoothHW(sim, pz) + 0.07) continue;
+  const trees: [number, number, number, number][] = [];
+  const step = 0.105;
+  for (let x = -6; x <= 8.5; x += step) for (let z = -8; z <= 5.5; z += step) {
+    const px = x + (bRnd() - 0.5) * 0.03, pz = z + (bRnd() - 0.5) * 0.03;
+    if (ter.onIsland(px, pz)) {
+      if (bRnd() < 0.8 && !nearLine(px, pz, 0.03)) trees.push([px, pz, 0.2, 1]);
+      continue;
+    }
+    const dw = Math.abs(px - net.riverX(pz)) - ter.hw(pz);
+    if (dw < 0.06) continue;
     if (avoid.some(([ax, az, ar]) => Math.hypot(px - ax, pz - az) < ar)) continue;
-    if (segs.some(([a, b]) => segDist(px, pz, a, b) < 0.075)) continue;
-    if (sim.net.stations.some((s) => Math.hypot(px - s.x, pz - s.z) < 0.09)) continue;
+    const h = ter.h(px, pz);
     const buda = net.side([px, pz]) < 0;
-    const hgt = (buda ? 2.5 : 4) + rnd() * (r < 2.5 ? 7 : 4);
-    const w = (0.05 + rnd() * 0.035) * S, d = (0.05 + rnd() * 0.035) * S;
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3(px * S, hgt / 2, pz * S),
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (rnd() - 0.5) * 0.3),
-      new THREE.Vector3(w, hgt, d),
-    );
-    mats.push(m);
-    const palette = buda ? [0xe8d9b8, 0xd8c7a8, 0xefe6d3, 0xc9b79a] : [0xe6dccb, 0xd5c8b4, 0xc4b8a5, 0xefe2c4, 0xd9cdb8];
-    cols.push(new THREE.Color(palette[Math.floor(rnd() * palette.length)]));
+    const castle = ter.castleF(px, pz) > 0.8;
+    const slope = Math.abs(ter.h(px + 0.03, pz) - h) + Math.abs(ter.h(px, pz + 0.03) - h);
+    const onGellert = Math.hypot(px - GELLERT.x, pz - GELLERT.z) < GELLERT.r;
+    if (nearLine(px, pz, 0.07) || sim.net.stations.some((s) => Math.hypot(px - s.x, pz - s.z) < 0.09)) {
+      if (dw < 0.12 && !nearLine(px, pz, 0.03)) trees.push([px, pz, h, 0.8]); // fasor a rakparton
+      continue;
+    }
+    if (onGellert || (!castle && (h > 7 || slope > 1.6))) { if (bRnd() < 0.75) trees.push([px, pz, h, 1]); continue; }
+    if (dw < 0.12 && bRnd() < 0.6) { trees.push([px, pz, h, 0.8]); continue; }
+    const r = Math.hypot(px - 0.3, pz + 0.3);
+    const dens = castle ? 0.7 : buda ? (r < 2.5 ? 0.75 : 0.45) : r < 2.4 ? 0.92 : r < 4.2 ? 0.7 : 0.4;
+    if (bRnd() > dens) { if (buda && bRnd() < 0.5) trees.push([px, pz, h, 0.9]); continue; }
+    const hgt = castle ? 2 + bRnd() * 1.2 : buda ? 1.8 + bRnd() * (r < 2.5 ? 2.2 : 1.4) : (r < 2.5 ? 3.2 : 2.4) + bRnd() * (r < 2.5 ? 2.6 : r < 4.2 ? 2 : 1.4) + (bRnd() < 0.03 ? 4 : 0);
+    const w = (0.05 + bRnd() * 0.035) * S, d = (0.05 + bRnd() * 0.035) * S;
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (bRnd() - 0.5) * 0.3);
+    mats.push(new THREE.Matrix4().compose(new THREE.Vector3(px * S, h + hgt / 2 - 1, pz * S), q, new THREE.Vector3(w, hgt + 2, d)));
+    if (bRnd() < 0.7) roofMats.push(new THREE.Matrix4().compose(new THREE.Vector3(px * S, h + hgt, pz * S), q, new THREE.Vector3(w, 0.8 + bRnd() * 1.4, d)));
+    const palette = castle ? [0xf0e3c0, 0xe8cfa0, 0xf3eadb, 0xdcc49a] : buda ? [0xe8d9b8, 0xd8c7a8, 0xefe6d3, 0xc9b79a, 0xe4cfc0] : [0xe6dccb, 0xd5c8b4, 0xc4b8a5, 0xefe2c4, 0xd9cdb8];
+    cols.push(new THREE.Color(palette[Math.floor(bRnd() * palette.length)]));
   }
   const buildingMat = flat(0xffffff, { emissive: new THREE.Color(0x000000) });
   const bm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), buildingMat, mats.length);
   mats.forEach((m, i) => { bm.setMatrixAt(i, m); bm.setColorAt(i, cols[i]); });
   g.add(bm);
+  // sátortetők az épületek többségén
+  const roofGeo = new THREE.ConeGeometry(0.72, 1, 4, 1).rotateY(Math.PI / 4).translate(0, 0.5, 0);
+  const roofs = new THREE.InstancedMesh(roofGeo, flat(0xffffff), roofMats.length);
+  const roofPal = [0x9b5a46, 0x7d6a5a, 0x8a4c3c, 0x6d7070, 0xa0664a];
+  roofMats.forEach((m, i) => { roofs.setMatrixAt(i, m); roofs.setColorAt(i, new THREE.Color(roofPal[i % roofPal.length])); });
+  g.add(roofs);
 
-  return { group: g, bridges, ground, buildingMat };
-}
+  const treeMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(1.6, 4.5, 5).translate(0, 2.6, 0), flat(0xffffff), trees.length);
+  const tc = [new THREE.Color(0x3f7f3a), new THREE.Color(0x4d8c42), new THREE.Color(0x365f2f)];
+  trees.forEach(([x, z, y, s], i) => {
+    const k = s * (0.8 + bRnd() * 0.6);
+    treeMesh.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x * S, y - 0.2, z * S), new THREE.Quaternion(), new THREE.Vector3(k, k, k)));
+    treeMesh.setColorAt(i, tc[i % 3]);
+  });
+  g.add(treeMesh);
 
-function smoothHW(sim: Sim, z: number) {
-  const r = sim.net.river;
-  const [z0, z1] = r.islandZ, k = 0.35;
-  const t = Math.min(smooth((z - z0) / k), smooth((z1 - z) / k));
-  return r.halfWidth + (r.islandHalfWidth - r.halfWidth) * t;
-}
-const smooth = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
-const lerp2 = (a: Vec2, b: Vec2, t: number): Vec2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-
-function mk(geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number) {
-  const m = new THREE.Mesh(geo, flat(color));
-  m.position.set(x, y, z);
-  return m;
-}
-
-/** Két pont közé feszített doboz (híd, vonalszakasz). */
-export function box(a: Vec2, b: Vec2, width: number, height: number, y: number, mat: THREE.Material) {
-  const dx = (b[0] - a[0]) * S, dz = (b[1] - a[1]) * S;
-  const len = Math.hypot(dx, dz);
-  const m = new THREE.Mesh(new THREE.BoxGeometry(len, height, width), mat);
-  m.position.set(((a[0] + b[0]) / 2) * S, y, ((a[1] + b[1]) / 2) * S);
-  m.rotation.y = -Math.atan2(dz, dx);
-  return m;
+  return { group: g, terrain: ter, bridges: lm.decks, ground, groundMat, buildingMat, water };
 }
 
 function segDist(px: number, pz: number, a: Vec2, b: Vec2) {

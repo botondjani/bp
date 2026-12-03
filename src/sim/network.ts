@@ -12,7 +12,7 @@ export interface DepotDef { id: string; kind: 'mechanic' | 'police'; name: strin
 export interface NetworkDef {
   stations: StationDef[]; bridges: BridgeDef[]; lines: LineDef[]; depots: DepotDef[];
   river: { points: Vec2[]; halfWidth: number; islandHalfWidth: number; islandZ: Vec2 };
-  island: Vec2[]; landmarks: { id: string; name: string; x: number; z: number }[];
+  island: Vec2[]; landmarks: { id: string; name: string; x: number; z: number; r: number }[];
 }
 
 export class Net {
@@ -88,6 +88,7 @@ export function buildGeom(stopPts: Vec2[], segs: { bridge?: string | null; via?:
     else if (sd.bridge) {
       const br = net.bridges.find((x) => x.id === sd.bridge)!;
       mid = dist(a, br.a) < dist(a, br.b) ? [br.a, br.b] : [br.b, br.a];
+      if (br.mid) mid.splice(1, 0, br.mid);
     }
     pts.push(...mid, b);
     stopIdx.push(pts.length - 1);

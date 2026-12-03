@@ -4,6 +4,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Sim, Vehicle } from '../sim/sim';
 import type { Mode } from '../sim/network';
 import { buildCity, City, S } from './city';
+import { Terrain, WATER_Y } from './terrain';
+
+const BOATS = 7;
 
 export type Pick = { kind: 'station'; idx: number } | { kind: 'vehicle'; id: number } | null;
 
@@ -52,6 +55,8 @@ export class View {
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3(0, 1, 0);
   private time = 0;
+  private ter!: Terrain;
+  private boats!: THREE.InstancedMesh;
 
   constructor(private canvas: HTMLCanvasElement, private sim: Sim) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -71,7 +76,10 @@ export class View {
     this.scene.add(this.sun, this.hemi);
 
     this.city = buildCity(sim);
+    this.ter = this.city.terrain;
     this.scene.add(this.city.group);
+    this.boats = new THREE.InstancedMesh(boatGeo(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), BOATS);
+    this.scene.add(this.boats);
     sim.lines.forEach((l) => this.addLineMesh(l.idx));
 
     const N = sim.N;
@@ -109,7 +117,6 @@ export class View {
   private addLineMesh(li: number) {
     const l = this.sim.lines[li];
     const w = LINE_W[l.mode] / 2;
-    const y = (l.mode === 'metro' ? 0.5 : l.mode === 'tram' ? 0.9 : 1.3) + li * 0.01;
     const off = ((li % 5) - 2) * 1.1;
     const pos: number[] = [], idx: number[] = [];
     const segRanges: [number, number][] = [];
@@ -121,11 +128,15 @@ export class View {
         const a = pts[i - 1], b = pts[i];
         const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz) || 1;
         const nx = (-dz / len), nz = dx / len;
-        const v = pos.length / 3;
-        for (const [p, sgn] of [[a, -1], [a, 1], [b, -1], [b, 1]] as const) {
-          pos.push(p[0] * S + nx * (off + sgn * w), y, p[1] * S + nz * (off + sgn * w));
+        const pieces = Math.max(1, Math.ceil(len / 0.03)); // domborzatkövetés
+        for (let q = 0; q < pieces; q++) {
+          const v = pos.length / 3;
+          for (const [t, sgn] of [[q / pieces, -1], [q / pieces, 1], [(q + 1) / pieces, -1], [(q + 1) / pieces, 1]] as const) {
+            const x = a[0] + dx * t, z = a[1] + dz * t;
+            pos.push(x * S + nx * (off + sgn * w), this.ter.lineY(l.mode, x, z) + li * 0.01, z * S + nz * (off + sgn * w));
+          }
+          idx.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
         }
-        idx.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
       }
       segRanges.push([start, pos.length / 3]);
     }
@@ -140,20 +151,20 @@ export class View {
 
   /** Pótlóvonal-előnézet (megállók sorban). */
   setDraft(stations: number[]) {
-    const pts = stations.map((s) => new THREE.Vector3(this.sim.net.stations[s].x * S, 3, this.sim.net.stations[s].z * S));
+    const pts = stations.map((s) => { const st = this.sim.net.stations[s]; return new THREE.Vector3(st.x * S, this.ter.groundY(st.x, st.z) + 3, st.z * S); });
     this.draft.geometry.dispose();
     this.draft.geometry = new THREE.BufferGeometry().setFromPoints(pts);
     this.draft.computeLineDistances();
   }
 
   flyTo(x: number, z: number) {
-    const to = new THREE.Vector3(x * S, 0, z * S);
+    const to = new THREE.Vector3(x * S, this.ter.groundY(x, z), z * S);
     this.fly = { from: this.controls.target.clone(), to, camFrom: this.camera.position.clone(), t: 0 };
   }
 
   /** Képernyőpont → világ (projekcióhoz a HTML-címkékhez). */
   project(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
-    const v = new THREE.Vector3(x * S, y, z * S).project(this.camera);
+    const v = new THREE.Vector3(x * S, y + this.ter.groundY(x, z), z * S).project(this.camera);
     return { x: (v.x + 1) / 2 * this.canvas.clientWidth, y: (1 - v.y) / 2 * this.canvas.clientHeight, visible: v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1 };
   }
   camDistance() { return this.camera.position.distanceTo(this.controls.target); }
@@ -172,7 +183,7 @@ export class View {
       }
     }
     // közelítő találat megállóra (kis zoomnál nehéz eltalálni)
-    const p = ray.ray.intersectPlane(new THREE.Plane(this.up, 0), new THREE.Vector3());
+    const p = ray.intersectObjects(this.city.ground, false)[0]?.point ?? ray.ray.intersectPlane(new THREE.Plane(this.up, 0), new THREE.Vector3());
     if (!p) return null;
     let best = -1, bd = Math.max(4, this.camDistance() * 0.012);
     this.sim.net.stations.forEach((s, i) => { const d = Math.hypot(s.x * S - p.x, s.z * S - p.z); if (d < bd) { bd = d; best = i; } });
@@ -218,12 +229,12 @@ export class View {
     // megállók
     sim.net.stations.forEach((s, i) => {
       const c = sim.waitTotal[i] / sim.stationCap[i];
-      const h = 3 + 7 * Math.min(1.5, c);
-      this.tmpM.compose(new THREE.Vector3(s.x * S, h / 2, s.z * S), this.q.identity(), new THREE.Vector3(1.1, h, 1.1));
+      const h = 3 + 7 * Math.min(1.5, c), gy = this.ter.groundY(s.x, s.z);
+      this.tmpM.compose(new THREE.Vector3(s.x * S, gy + h / 2, s.z * S), this.q.identity(), new THREE.Vector3(1.1, h, 1.1));
       this.stations.setMatrixAt(i, this.tmpM);
       heat(stHeat(c), this.tmpC);
       this.stations.setColorAt(i, this.tmpC);
-      this.tmpM.makeTranslation(s.x * S, 1.6, s.z * S);
+      this.tmpM.makeTranslation(s.x * S, gy + 1.6, s.z * S);
       this.rings.setMatrixAt(i, this.tmpM);
       this.rings.setColorAt(i, this.tmpC);
     });
@@ -244,7 +255,7 @@ export class View {
     for (const un of sim.units) {
       if (un.state === 'idle') continue;
       this.q.setFromAxisAngle(this.up, -un.ang);
-      this.tmpM.compose(new THREE.Vector3(un.x * S, 0, un.z * S), this.q, new THREE.Vector3(1.6, 1.6, 1.6));
+      this.tmpM.compose(new THREE.Vector3(un.x * S, this.ter.lineY('bus', un.x, un.z), un.z * S), this.q, new THREE.Vector3(1.6, 1.6, 1.6));
       this.units.setMatrixAt(u, this.tmpM);
       this.beacons.setMatrixAt(u, this.tmpM);
       this.units.setColorAt(u, this.tmpC.set(un.kind === 'police' ? 0xf4f4f4 : 0xffa000));
@@ -260,11 +271,23 @@ export class View {
     for (const a of sim.anomalies) {
       if (!a.active || a.type === 'snow') continue;
       const r = 6 + ((this.time * 12 + k * 3) % 14);
-      this.tmpM.compose(new THREE.Vector3(a.x * S, 2, a.z * S), this.q.identity(), new THREE.Vector3(r, 1, r));
+      this.tmpM.compose(new THREE.Vector3(a.x * S, this.ter.groundY(a.x, a.z) + 2, a.z * S), this.q.identity(), new THREE.Vector3(r, 1, r));
       this.markers.setMatrixAt(k++, this.tmpM);
     }
     this.markers.count = k;
     this.markers.instanceMatrix.needsUpdate = true;
+
+    // sétahajók a Dunán (csak látvány)
+    for (let i = 0; i < BOATS; i++) {
+      const dir = i % 2 ? 1 : -1;
+      const z = ((((i * 3.1 + dir * this.time * 0.05) % 16) + 16) % 16) - 8;
+      const x = sim.net.riverX(z) + dir * 0.06;
+      const ang = Math.atan2(0.1 * dir, (sim.net.riverX(z + 0.05) - sim.net.riverX(z - 0.05)) * dir);
+      this.q.setFromAxisAngle(this.up, -ang);
+      this.tmpM.compose(new THREE.Vector3(x * S, WATER_Y, z * S), this.q, new THREE.Vector3(1, 1, 1));
+      this.boats.setMatrixAt(i, this.tmpM);
+    }
+    this.boats.instanceMatrix.needsUpdate = true;
 
     // hidak
     for (const [id, parts] of this.city.bridges) {
@@ -284,7 +307,7 @@ export class View {
     const p = sim.vehiclePos(v, u);
     const off = 2 + ((v.line % 5) - 2) * 1.1;
     const nx = -Math.sin(p.ang), nz = Math.cos(p.ang);
-    const y = m === 'metro' ? 0.4 : m === 'tram' ? 0.8 : 1.2;
+    const y = this.ter.lineY(m, p.x, p.z);
     this.q.setFromAxisAngle(this.up, -p.ang);
     this.tmpM.compose(new THREE.Vector3(p.x * S + nx * off, y, p.z * S + nz * off), this.q, new THREE.Vector3(1, 1, 1));
     const body = this.bodies.get(m)!, roof = this.roofs.get(m)!;
@@ -311,9 +334,24 @@ export class View {
     if (snow) sky.lerp(new THREE.Color(0xdfe6ee), 0.5);
     this.renderer.setClearColor(sky);
     (this.scene.fog as THREE.Fog).color.copy(sky);
-    (this.city.ground.material as THREE.MeshLambertMaterial).color.set(snow ? 0xf2f5f8 : 0xd9d3c3);
+    this.city.groundMat.emissive.setHex(snow ? 0x8a8f96 : 0x000000);
     this.city.buildingMat.emissive.setRGB(0.32 * (1 - d), 0.24 * (1 - d), 0.08 * (1 - d));
   }
+}
+
+function boatGeo() {
+  const parts: [THREE.BufferGeometry, number][] = [
+    [new THREE.BoxGeometry(7, 0.9, 2).translate(0, 0.2, 0), 0xf2f2f2],
+    [new THREE.BoxGeometry(7.05, 0.25, 2.05).translate(0, 0.1, 0), 0x2b5d8c],
+    [new THREE.BoxGeometry(4.2, 1, 1.6).translate(-0.4, 1.1, 0), 0xdfe8ee],
+    [new THREE.BoxGeometry(4.3, 0.12, 1.7).translate(-0.4, 1.66, 0), 0xb33a2e],
+  ];
+  const out = mergeSimple(parts.map(([g]) => g));
+  const col: number[] = [];
+  const c = new THREE.Color();
+  for (const [g, hex] of parts) { c.setHex(hex); const n = g.toNonIndexed().getAttribute('position').count; for (let i = 0; i < n; i++) col.push(c.r, c.g, c.b); }
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return out;
 }
 
 function vehicleGeo(m: Mode, d: { len: number; w: number; h: number }) {

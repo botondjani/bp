@@ -13,7 +13,11 @@ npm run build    # dist/index.html – egyetlen önálló fájl, duplakattintás
 ## Szerkezet
 - `src/data/network.json` – kitalált, egyszerűsített hálózat (53 megálló, 4 metró, 4 villamos, 4 busz, 7 híd), km-koordinátákkal.
 - `src/sim/` – tiszta logika, DOM nélkül: fix lépésköz (10 tick/s, 1 valós mp = 1 játékperc), aggregált utasok (megálló × célmegálló), legrövidebb út átszállással (Dijkstra), anomáliák, eszközök, `bot.ts` a tesztekhez. Hangolás: `config.ts`.
-- `src/render/` – Three.js: low-poly város, vonal-hőtérkép, InstancedMesh járművek/megállók/épületek, nappal–éjszaka.
+- `src/render/` – Three.js: vonal-hőtérkép, InstancedMesh járművek/megállók/épületek, nappal–éjszaka.
+  - `terrain.ts` – domborzat: sík Pest, dombos Buda (Vár-hegy, Gellért-hegy, Rózsadomb, Budai-hegyek); a metró a Duna alatt alagútban halad.
+  - `city.ts` – két part, süllyesztett Duna kőrakparttal, Margit-sziget, bérházak tetővel, erdők, sétahajók.
+  - `landmarks.ts` – Országház, Bazilika, Budavári Palota, Mátyás-templom, Halászbástya, Citadella és Szabadság-szobor, Hősök tere, Nyugati és Keleti pályaudvar, Nagy Vásárcsarnok, Dohány utcai zsinagóga, margitszigeti víztorony; hidak saját szerkezettel (Lánchíd kőkapukkal és láncokkal, Erzsébet és Szabadság híd függesztve, Margit híd ívekkel).
+  - `kit.ts` – a sok kis alakzatot egyetlen csúcsszínezett mesh-be fűzi (kevés draw call).
 - `src/ui/` – HTML overlay: HUD, eseménylista, infópanel, BKV INFO sáv, modálok, WebAudio hangok.
 
 ## Mért eredmények (`npm test`, 8 seed)

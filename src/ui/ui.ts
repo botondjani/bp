@@ -1,0 +1,373 @@
+// HTML overlay: HUD, anomálialista, infópanel, BKV INFO sáv, címkék, modálok.
+import type { Anomaly, Sim } from '../sim/sim';
+import { modeName } from '../sim/sim';
+import { TICKER_FILLER, UPGRADE_TEXT } from '../sim/texts';
+import type { Pick, View } from '../render/view';
+import { setMuted, muted, sfx } from './sound';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+const ICON: Record<string, string> = {
+  metro_outage: '🚇', breakdown: '🛠️', bridge_closure: '🌉', tram_accident: '🚨', crowd_surge: '👥', snow: '❄️', driver_shortage: '🧑‍✈️',
+};
+const REC_KEY = 'budapestKaosz.records';
+export interface Rec { score: number; minutes: number; delivered: number; date: string }
+export const loadRecords = (): Rec[] => { try { return JSON.parse(localStorage.getItem(REC_KEY) ?? '[]'); } catch { return []; } };
+
+export interface Controls { speed: number; paused: boolean }
+
+export class UI {
+  selected: Pick = null;
+  draft: number[] | null = null;
+  draftBuses = 3;
+  private sideSig = '';
+  private labels: HTMLDivElement[] = [];
+  private pins = new Map<number, HTMLDivElement>();
+  private tickerQ: string[] = [];
+  private tickerBusy = false;
+  private lastFiller = 0;
+  private toastTimer = 0;
+  private frame = 0;
+
+  constructor(private sim: Sim, private view: View, private ctl: Controls) {
+    this.buildHud();
+    const lab = $('labels');
+    for (let i = 0; i < sim.N; i++) {
+      const d = document.createElement('div');
+      d.className = 'label';
+      lab.appendChild(d);
+      this.labels.push(d);
+    }
+    $('side').addEventListener('pointerdown', (e) => this.onAction(e));
+    $('info').addEventListener('pointerdown', (e) => this.onAction(e));
+    $('draftbar').addEventListener('pointerdown', (e) => this.onAction(e));
+    $('pins').addEventListener('pointerdown', (e) => this.onAction(e));
+    $('tickerText').addEventListener('animationend', () => { this.tickerBusy = false; });
+    this.say('Jó reggelt, diszpécser! A város magától működik. Egyelőre.');
+  }
+
+  private buildHud() {
+    $('hud').innerHTML = `
+      <div class="meter"><div class="meterlabel">Városi idegesség <b id="angerTxt">0%</b></div><div class="bar"><div id="angerBar"></div></div></div>
+      <div class="hudbox"><div id="clock">—</div><div class="sub" id="phase"></div></div>
+      <div class="hudbox"><div id="score">0</div><div class="sub">pont · rekord <span id="best">0</span></div></div>
+      <div class="hudbox res" id="res"></div>
+      <div class="hudbox btns">
+        <button data-k="pause" title="Szünet (Space)">⏸</button>
+        <button data-k="s1" title="1× (1)">1×</button><button data-k="s2" title="2× (2)">2×</button><button data-k="s4" title="4× (3)">4×</button>
+        <button data-k="view" title="Nézet (H)" id="viewBtn">Terhelés</button>
+        <button data-k="draft" title="Pótlóbusz-útvonal rajzolása (P)" id="draftBtn">🚌 Pótlóbusz</button>
+        <button data-k="mute" id="muteBtn" title="Hang">🔊</button>
+      </div>`;
+    $('hud').addEventListener('click', (e) => {
+      const k = (e.target as HTMLElement).closest('button')?.dataset.k;
+      if (!k) return;
+      sfx.click();
+      this.hotkey(k);
+    });
+    window.addEventListener('keydown', (e) => {
+      const map: Record<string, string> = { ' ': 'pause', '1': 's1', '2': 's2', '3': 's4', h: 'view', p: 'draft', Escape: 'cancel' };
+      const k = map[e.key];
+      if (k) { e.preventDefault(); this.hotkey(k); }
+    });
+  }
+
+  hotkey(k: string) {
+    if (k === 'pause') this.ctl.paused = !this.ctl.paused;
+    if (k === 's1' || k === 's2' || k === 's4') { this.ctl.speed = +k.slice(1); this.ctl.paused = false; }
+    if (k === 'view') this.view.heatMode = !this.view.heatMode;
+    if (k === 'mute') setMuted(!muted);
+    if (k === 'draft') this.draft = this.draft ? null : [];
+    if (k === 'cancel') { this.draft = null; this.selected = null; }
+    this.view.setDraft(this.draft ?? []);
+  }
+
+  say(text: string) { this.tickerQ.push(text); }
+
+  // ---------- kattintás a térképen ----------
+  onPick(p: Pick) {
+    if (this.draft && p?.kind === 'station') {
+      if (this.draft[this.draft.length - 1] !== p.idx) this.draft.push(p.idx);
+      this.view.setDraft(this.draft);
+      sfx.click();
+      return;
+    }
+    this.selected = p;
+    if (p) sfx.click();
+  }
+
+  // ---------- gombok (delegálva) ----------
+  private onAction(e: Event) {
+    const el = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
+    if (!el) return;
+    e.preventDefault();
+    const sim = this.sim, act = el.dataset.act!, id = Number(el.dataset.id);
+    let err: string | null = null;
+    switch (act) {
+      case 'fly': { const a = sim.anomalies.find((x) => x.id === id); if (a) this.view.flyTo(a.x, a.z); break; }
+      case 'dispatch': err = sim.dispatch(id); if (!err) this.say('Az egység elindult. Kérjük, ne dudáljanak rá.'); break;
+      case 'autorepl': err = this.autoReplacement(id); break;
+      case 'disband': sim.disbandReplacement(id); this.say('A pótlóbuszok visszatérnek a garázsba. Vagy a büfébe.'); break;
+      case 'announce': err = sim.announce(id); if (!err) sfx.chime(); break;
+      case 'announceLine': err = sim.announceLine(id); if (!err) sfx.chime(); break;
+      case 'plus': err = sim.adjustLine(id, 1); break;
+      case 'minus': err = sim.adjustLine(id, -1); break;
+      case 'flyst': { const s = sim.net.stations[id]; this.view.flyTo(s.x, s.z); break; }
+      case 'draftGo': {
+        const r = sim.createReplacement(this.draft ?? [], this.draftBuses);
+        if (typeof r === 'string') err = r;
+        else { this.say(`Pótlóbusz ${sim.lines[r].name} indul: ${this.draft!.map((s) => sim.net.stations[s].name).join(' – ')}.`); this.draft = null; this.view.setDraft([]); }
+        break;
+      }
+      case 'draftUndo': this.draft?.pop(); this.view.setDraft(this.draft ?? []); break;
+      case 'draftCancel': this.draft = null; this.view.setDraft([]); break;
+      case 'busMinus': this.draftBuses = Math.max(1, this.draftBuses - 1); break;
+      case 'busPlus': this.draftBuses = Math.min(sim.busPool, this.draftBuses + 1); break;
+    }
+    sfx.click();
+    if (err) this.toast(err);
+    this.sideSig = '';
+  }
+
+  /** Metróleálláskor: pótlóbusz a lezárt szakasz megállóin. */
+  private autoReplacement(aid: number): string | null {
+    const a = this.sim.anomalies.find((x) => x.id === aid);
+    if (!a || a.line === undefined) return 'Nincs mit pótolni.';
+    const l = this.sim.lines[a.line];
+    const segs = a.segs.map((s) => s.seg);
+    const r = this.sim.createReplacement(l.stops.slice(Math.min(...segs), Math.max(...segs) + 2), Math.min(3, this.sim.busPool));
+    if (typeof r === 'string') return r;
+    this.say(`Pótlóbusz indul a(z) ${a.place} szakaszon. A metróérzést a zsúfoltság biztosítja.`);
+    return null;
+  }
+
+  toast(text: string) {
+    const t = $('toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  // ---------- események ----------
+  handleEvents() {
+    for (const e of this.sim.events.splice(0)) {
+      if (e.kind === 'anomaly') {
+        sfx.alert();
+        const a = this.sim.anomalies.find((x) => x.id === e.anomaly)!;
+        this.say(`${a.title.toUpperCase()}: ${e.text}`);
+        this.popCard(a);
+      } else if (e.kind === 'resolved') { sfx.resolved(); this.say(e.text); }
+      else if (e.kind === 'info') this.say(e.text);
+    }
+  }
+
+  private popCard(a: Anomaly) {
+    const pin = this.pinFor(a);
+    const card = document.createElement('div');
+    card.className = 'popcard';
+    card.innerHTML = `<b>${ICON[a.type]} ${esc(a.title)}</b><div>${esc(a.text)}</div>`;
+    pin.appendChild(card);
+    setTimeout(() => card.remove(), 7000);
+  }
+
+  private pinFor(a: Anomaly) {
+    let p = this.pins.get(a.id);
+    if (!p) {
+      p = document.createElement('div');
+      p.className = 'pin';
+      p.dataset.act = 'fly';
+      p.dataset.id = String(a.id);
+      p.innerHTML = `<span><i>${ICON[a.type]}</i></span>`;
+      $('pins').appendChild(p);
+      this.pins.set(a.id, p);
+    }
+    return p;
+  }
+
+  // ---------- frissítés képkockánként ----------
+  update() {
+    const sim = this.sim;
+    this.frame++;
+    this.handleEvents();
+    this.updateTicker();
+    // pinek és címkék (minden képkocka: olcsó)
+    for (const a of sim.anomalies) {
+      const pin = this.pins.get(a.id) ?? (a.active ? this.pinFor(a) : undefined);
+      if (!pin) continue;
+      if (!a.active) { pin.remove(); this.pins.delete(a.id); continue; }
+      if (a.type === 'snow') { pin.style.display = 'none'; continue; }
+      const p = this.view.project(a.x, 14, a.z);
+      pin.style.display = p.visible ? '' : 'none';
+      pin.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    }
+    if (this.frame % 2 === 0) {
+      const far = this.view.camDistance();
+      for (let s = 0; s < sim.N; s++) {
+        const c = sim.waitTotal[s] / sim.stationCap[s];
+        const show = c > 0.35 || far < 380 || (this.selected?.kind === 'station' && this.selected.idx === s);
+        const d = this.labels[s];
+        if (!show) { d.style.display = 'none'; continue; }
+        const st = sim.net.stations[s];
+        const p = this.view.project(st.x, 4 + 7 * Math.min(1.5, c) + 4, st.z);
+        if (!p.visible) { d.style.display = 'none'; continue; }
+        d.style.display = '';
+        d.style.transform = `translate(${p.x}px, ${p.y}px)`;
+        d.textContent = far < 260 ? `${st.name} · ${Math.round(sim.waitTotal[s])}` : String(Math.round(sim.waitTotal[s]));
+        d.className = 'label ' + (c > 1 ? 'red' : c > 0.5 ? 'yellow' : '');
+      }
+    }
+    if (this.frame % 8 === 0) { this.updateHud(); this.updateSide(); this.updateInfo(); this.updateDraftBar(); }
+  }
+
+  private updateHud() {
+    const sim = this.sim;
+    const a = sim.cityAnger;
+    $('angerTxt').textContent = `${Math.round(a)}%`;
+    const bar = $('angerBar');
+    bar.style.width = `${a}%`;
+    bar.style.background = a > 70 ? '#ff3b30' : a > 40 ? '#ffb000' : '#2ecc40';
+    const h = sim.hourOfDay();
+    const hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+    $('clock').textContent = `${sim.day()}. nap · ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    $('phase').textContent = h < 5 ? '🌙 éjszaka' : h < 7 ? '🌅 hajnal' : h < 9.5 ? '🔥 reggeli csúcs' : h < 15 ? '☀️ napközben' : h < 18.5 ? '🔥 délutáni csúcs' : h < 21 ? '🌆 este' : '🌙 éjszaka';
+    $('score').textContent = String(sim.score());
+    $('best').textContent = String(loadRecords()[0]?.score ?? 0);
+    const busy = (k: string) => sim.units.filter((u) => u.kind === k && u.state === 'idle').length + '/' + sim.units.filter((u) => u.kind === k).length;
+    const cd = Math.max(0, sim.announceReady - sim.t);
+    $('res').innerHTML = `
+      <span title="Szabad pótlóbuszok">🚌 ${sim.busPool}</span>
+      <span title="Tartalék metró / villamos / busz">🚇 ${sim.reserves.metro} · 🚋 ${sim.reserves.tram} · 🚍 ${sim.reserves.bus}</span>
+      <span title="Szabad szerelők">🔧 ${busy('mechanic')}</span>
+      <span title="Szabad rendőrök">🚓 ${busy('police')}</span>
+      <span title="Utastájékoztatás">📢 ${cd > 0 ? Math.ceil(cd) + 'p' : 'kész'}</span>`;
+    for (const b of document.querySelectorAll<HTMLButtonElement>('#hud .btns button')) {
+      const k = b.dataset.k;
+      b.classList.toggle('on', (k === 'pause' && this.ctl.paused) || (!this.ctl.paused && k === `s${this.ctl.speed}`) || (k === 'draft' && !!this.draft));
+    }
+    $('viewBtn').textContent = this.view.heatMode ? 'Nézet: terhelés' : 'Nézet: vonalszín';
+    $('muteBtn').textContent = muted ? '🔇' : '🔊';
+  }
+
+  private updateSide() {
+    const sim = this.sim;
+    const act = sim.anomalies.filter((a) => a.active);
+    const temps = sim.lines.filter((l) => l.temp && l.active);
+    const sig = act.map((a) => `${a.id}:${a.unit}:${Math.ceil(a.end - sim.t)}:${a.unit !== null ? sim.units[a.unit].state : ''}`).join('|') + '#' + temps.map((l) => l.idx).join(',') + sim.busPool;
+    if (sig === this.sideSig) return;
+    this.sideSig = sig;
+    const card = (a: Anomaly) => {
+      const u = a.unit !== null ? sim.units[a.unit] : null;
+      const left = Math.max(0, Math.ceil(a.end - sim.t));
+      let action = '';
+      if (a.fixKind && !u) action = `<button data-act="dispatch" data-id="${a.id}">${a.fixKind === 'mechanic' ? '🔧 Szerelő' : '🚓 Rendőr'} kiküldése</button>`;
+      else if (u) action = `<span class="status">${u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`}</span>`;
+      if (a.type === 'metro_outage') action += `<button data-act="autorepl" data-id="${a.id}">🚌 Pótlóbusz</button>`;
+      return `<div class="card ${a.type}" data-act="fly" data-id="${a.id}">
+        <div class="ct">${ICON[a.type]} <b>${esc(a.title)}</b><span class="left">~${left}p</span></div>
+        <div class="cp">${esc(a.place)}</div>
+        <div class="ca">${action}</div></div>`;
+    };
+    $('side').innerHTML = `<h3>Aktív események (${act.length})</h3>` +
+      (act.length ? act.map(card).join('') : '<div class="empty">Minden rendben. Gyanús.</div>') +
+      (temps.length ? `<h3>Pótlóbusz-vonalak</h3>` + temps.map((l) => `<div class="card repl"><b>${l.name}</b> ${esc(l.stops.map((s) => sim.net.stations[s].name).join(' – '))}
+        <div class="ca"><button data-act="disband" data-id="${l.idx}">✕ Megszüntetés</button></div></div>`).join('') : '');
+  }
+
+  private updateInfo() {
+    const sim = this.sim, p = this.selected, el = $('info');
+    if (!p) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    if (p.kind === 'station') {
+      const s = p.idx, st = sim.net.stations[s];
+      const c = sim.waitTotal[s] / sim.stationCap[s];
+      const lines = sim.lines.filter((l) => l.active && l.stops.includes(s));
+      const cd = Math.max(0, sim.announceReady - sim.t);
+      el.innerHTML = `<div class="it">🚏 ${esc(st.name)}</div>
+        <div class="row"><span>Várakozók</span><b>${Math.round(sim.waitTotal[s])}</b></div>
+        <div class="row"><span>Zsúfoltság</span><b>${pct(c)}</b></div>
+        <div class="row"><span>Idegesség</span><b>${pct(sim.stationAnger[s])}</b></div>
+        <div class="chips">${lines.map((l) => `<span class="chip" style="background:${l.color}">${l.name}</span>`).join('')}</div>
+        <button data-act="announce" data-id="${s}" ${cd > 0 ? 'disabled' : ''}>📢 Utastájékoztatás ${cd > 0 ? `(${Math.ceil(cd)}p)` : ''}</button>
+        <div class="hint">A bemondás a várakozók egy részét a közeli megállók felé tereli, és nyugtat.</div>`;
+    } else {
+      const v = sim.vehicles.find((x) => x.id === p.id);
+      if (!v) { this.selected = null; return; }
+      const l = sim.lines[v.line];
+      const rk = l.mode === 'replacement' ? null : l.mode;
+      const cd = Math.max(0, sim.boostReady - sim.t);
+      el.innerHTML = `<div class="it"><span class="chip" style="background:${l.color}">${l.name}</span> ${modeName(l.mode)}</div>
+        <div class="row"><span>Utasok</span><b>${Math.round(v.total)} / ${Math.round(sim.capOf(v))}</b></div>
+        <div class="row"><span>Telítettség</span><b>${pct(v.total / sim.capOf(v))}</b></div>
+        <div class="row"><span>Idegesség</span><b>${pct(v.anger)}</b></div>
+        <div class="row"><span>Állapot</span><b>${v.broken ? '💥 lerobbant' : v.retire ? '↩ garázsba megy' : '✓ közlekedik'}</b></div>
+        <div class="row"><span>Járművek a vonalon</span><b>${sim.activeVehicles(l)}</b></div>
+        ${rk ? `<div class="btnrow"><button data-act="plus" data-id="${l.idx}" ${cd > 0 || sim.reserves[rk] < 1 ? 'disabled' : ''}>＋ Sűrítés (${sim.reserves[rk]} tartalék)</button>
+        <button data-act="minus" data-id="${l.idx}">－ Ritkítás</button></div>` : ''}
+        <button data-act="announceLine" data-id="${l.idx}" ${sim.t < sim.announceReady ? 'disabled' : ''}>📢 Bemondás a vonalon</button>`;
+    }
+  }
+
+  private updateDraftBar() {
+    const el = $('draftbar'), d = this.draft;
+    if (!d) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    this.draftBuses = Math.max(1, Math.min(this.draftBuses, this.sim.busPool));
+    el.innerHTML = `<b>🚌 Pótlóbusz-útvonal:</b> ${d.length ? esc(d.map((s) => this.sim.net.stations[s].name).join(' → ')) : '<i>kattints a megállókra sorban…</i>'}
+      <span class="sep"></span>Buszok: <button data-act="busMinus">−</button> <b>${this.sim.busPool ? this.draftBuses : 0}</b> <button data-act="busPlus">+</button>
+      <button data-act="draftUndo">↶</button>
+      <button data-act="draftGo" class="go" ${d.length < 2 || !this.sim.busPool ? 'disabled' : ''}>Indítás</button>
+      <button data-act="draftCancel">Mégse</button>`;
+  }
+
+  private updateTicker() {
+    if (this.tickerBusy) return;
+    let text = this.tickerQ.shift();
+    if (!text) {
+      if (performance.now() - this.lastFiller < 6000) return;
+      text = TICKER_FILLER[Math.floor(Math.random() * TICKER_FILLER.length)];
+    }
+    this.lastFiller = performance.now();
+    const el = $('tickerText');
+    el.textContent = text;
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    const w = el.parentElement!.clientWidth;
+    el.style.animation = `scroll ${Math.max(7, (w + text.length * 9) / 130)}s linear 1`;
+    this.tickerBusy = true;
+  }
+
+  // ---------- modálok ----------
+  showUpgrade(onPick: () => void) {
+    const opts = this.sim.pendingUpgrade!;
+    sfx.upgrade();
+    const m = $('modal');
+    m.innerHTML = `<div class="dlg"><h2>Fejlesztés</h2><p>A Főpolgármesteri Hivatal váratlanul pénzt talált egy fiókban. Mire költöd?</p>
+      <div class="ups">${opts.map((k) => `<button data-up="${k}"><b>${UPGRADE_TEXT[k].title}</b><span>${UPGRADE_TEXT[k].desc}</span></button>`).join('')}</div></div>`;
+    m.classList.remove('hidden');
+    m.onclick = (e) => {
+      const k = (e.target as HTMLElement).closest('button')?.dataset.up;
+      if (!k) return;
+      this.sim.chooseUpgrade(k);
+      m.classList.add('hidden');
+      m.onclick = null;
+      onPick();
+    };
+  }
+
+  showGameOver() {
+    const sim = this.sim;
+    sfx.gameOver();
+    const rec: Rec = { score: sim.score(), minutes: Math.floor(sim.t), delivered: Math.floor(sim.delivered), date: new Date().toLocaleDateString('hu-HU') };
+    const all = [...loadRecords(), rec].sort((a, b) => b.score - a.score).slice(0, 5);
+    localStorage.setItem(REC_KEY, JSON.stringify(all));
+    const hm = (m: number) => `${Math.floor(m / 60)} óra ${m % 60} perc`;
+    $('modal').innerHTML = `<div class="dlg over"><h2>Lemondásra szólítanak fel!</h2>
+      <p>A város idegessége elérte a 100%-ot. A sajtótájékoztatón a mikrofon is lerobbant.</p>
+      <div class="stats"><div><b>${hm(rec.minutes)}</b><span>túlélt játékidő</span></div><div><b>${rec.delivered.toLocaleString('hu-HU')}</b><span>elszállított utas</span></div><div><b>${rec.score}</b><span>pontszám</span></div></div>
+      <h3>Rekordtábla</h3><table>${all.map((r, i) => `<tr class="${r === rec ? 'me' : ''}"><td>${i + 1}.</td><td>${r.score} pont</td><td>${hm(r.minutes)}</td><td>${r.date}</td></tr>`).join('')}</table>
+      <button onclick="location.reload()">Új műszak</button></div>`;
+    $('modal').classList.remove('hidden');
+  }
+}

@@ -1,0 +1,340 @@
+// Three.js nézet: kamera, vonalak, megállók, járművek, egységek, nappal/éjszaka. Csak olvassa a szimulációt.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { Sim, Vehicle } from '../sim/sim';
+import type { Mode } from '../sim/network';
+import { buildCity, City, S } from './city';
+
+export type Pick = { kind: 'station'; idx: number } | { kind: 'vehicle'; id: number } | null;
+
+const GREEN = new THREE.Color(0x2ecc40), YELLOW = new THREE.Color(0xffdc00), RED = new THREE.Color(0xff3b30);
+export function heat(t: number, out = new THREE.Color()) {
+  t = Math.max(0, Math.min(1, t));
+  return t < 0.5 ? out.copy(GREEN).lerp(YELLOW, t * 2) : out.copy(YELLOW).lerp(RED, (t - 0.5) * 2);
+}
+export const vehHeat = (r: number) => (r - 0.3) / 0.7;
+export const stHeat = (c: number) => c / 1.0;
+export const segHeat = (h: number) => (h - 0.15) / 0.8;
+
+const MAXV = 600;
+const VEH: Record<Mode, { len: number; w: number; h: number }> = {
+  metro: { len: 10, w: 2.6, h: 2.4 },
+  tram: { len: 8, w: 2.1, h: 2.1 },
+  bus: { len: 5, w: 2, h: 2 },
+  replacement: { len: 5, w: 2, h: 2 },
+};
+const LINE_W: Record<Mode, number> = { metro: 3.4, tram: 2.5, bus: 1.9, replacement: 2.2 };
+
+interface LineMesh { mesh: THREE.Mesh; segRanges: [number, number][]; base: THREE.Color; line: number }
+
+export class View {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  camera: THREE.PerspectiveCamera;
+  controls: OrbitControls;
+  city: City;
+  heatMode = true;
+  private sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  private hemi = new THREE.HemisphereLight(0xdfefff, 0x7a6a55, 1.1);
+  private lineMeshes: LineMesh[] = [];
+  private stations: THREE.InstancedMesh;
+  private rings: THREE.InstancedMesh;
+  private bodies = new Map<Mode, THREE.InstancedMesh>();
+  private roofs = new Map<Mode, THREE.InstancedMesh>();
+  private bodyIds = new Map<Mode, number[]>();
+  private units: THREE.InstancedMesh;
+  private beacons: THREE.InstancedMesh;
+  private markers: THREE.InstancedMesh;
+  private draft: THREE.Line;
+  private fly: { from: THREE.Vector3; to: THREE.Vector3; camFrom: THREE.Vector3; t: number } | null = null;
+  private tmpM = new THREE.Matrix4();
+  private tmpC = new THREE.Color();
+  private q = new THREE.Quaternion();
+  private up = new THREE.Vector3(0, 1, 0);
+  private time = 0;
+
+  constructor(private canvas: HTMLCanvasElement, private sim: Sim) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    this.camera = new THREE.PerspectiveCamera(45, 1, 5, 8000);
+    this.camera.position.set(40, 430, 420);
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.target.set(20, 0, -60);
+    this.controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+    this.controls.screenSpacePanning = false;
+    this.controls.enableDamping = true;
+    this.controls.minDistance = 40;
+    this.controls.maxDistance = 1800;
+    this.controls.maxPolarAngle = 1.25;
+    this.scene.fog = new THREE.Fog(0xbfd7e6, 1500, 3500);
+    this.sun.position.set(-400, 800, 300);
+    this.scene.add(this.sun, this.hemi);
+
+    this.city = buildCity(sim);
+    this.scene.add(this.city.group);
+    sim.lines.forEach((l) => this.addLineMesh(l.idx));
+
+    const N = sim.N;
+    this.stations = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 8), new THREE.MeshLambertMaterial(), N);
+    this.rings = new THREE.InstancedMesh(new THREE.TorusGeometry(2.6, 0.55, 6, 16).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial(), N);
+    this.scene.add(this.stations, this.rings);
+
+    for (const m of ['metro', 'tram', 'bus', 'replacement'] as Mode[]) {
+      const d = VEH[m];
+      const body = new THREE.InstancedMesh(vehicleGeo(m, d), new THREE.MeshLambertMaterial({ flatShading: true }), MAXV);
+      const roof = new THREE.InstancedMesh(new THREE.BoxGeometry(d.len * 0.9, 0.35, d.w * 0.92).translate(0, d.h + 0.18, 0), new THREE.MeshBasicMaterial(), MAXV);
+      body.count = roof.count = 0;
+      this.bodies.set(m, body); this.roofs.set(m, roof); this.bodyIds.set(m, []);
+      this.scene.add(body, roof);
+    }
+    this.units = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 1.4, 1.4).translate(0, 1.4, 0), new THREE.MeshLambertMaterial(), 32);
+    this.beacons = new THREE.InstancedMesh(new THREE.BoxGeometry(0.7, 0.5, 0.9).translate(0, 2.4, 0), new THREE.MeshBasicMaterial(), 32);
+    this.markers = new THREE.InstancedMesh(new THREE.TorusGeometry(1, 0.08, 6, 32).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.85 }), 64);
+    this.units.count = this.beacons.count = this.markers.count = 0;
+    this.scene.add(this.units, this.beacons, this.markers);
+
+    this.draft = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0xff7a00, dashSize: 4, gapSize: 3 }));
+    this.scene.add(this.draft);
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  }
+
+  resize() {
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private addLineMesh(li: number) {
+    const l = this.sim.lines[li];
+    const w = LINE_W[l.mode] / 2;
+    const y = (l.mode === 'metro' ? 0.5 : l.mode === 'tram' ? 0.9 : 1.3) + li * 0.01;
+    const off = ((li % 5) - 2) * 1.1;
+    const pos: number[] = [], idx: number[] = [];
+    const segRanges: [number, number][] = [];
+    const { pts, cum, stopD } = l.geom;
+    for (let s = 0; s < l.n - 1; s++) {
+      const start = pos.length / 3;
+      for (let i = 1; i < pts.length; i++) {
+        if (cum[i - 1] < stopD[s] - 1e-9 || cum[i] > stopD[s + 1] + 1e-9) continue;
+        const a = pts[i - 1], b = pts[i];
+        const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz) || 1;
+        const nx = (-dz / len), nz = dx / len;
+        const v = pos.length / 3;
+        for (const [p, sgn] of [[a, -1], [a, 1], [b, -1], [b, 1]] as const) {
+          pos.push(p[0] * S + nx * (off + sgn * w), y, p[1] * S + nz * (off + sgn * w));
+        }
+        idx.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
+      }
+      segRanges.push([start, pos.length / 3]);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.length), 3));
+    geo.setIndex(idx);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    this.scene.add(mesh);
+    this.lineMeshes.push({ mesh, segRanges, base: new THREE.Color(l.color), line: li });
+  }
+
+  /** Pótlóvonal-előnézet (megállók sorban). */
+  setDraft(stations: number[]) {
+    const pts = stations.map((s) => new THREE.Vector3(this.sim.net.stations[s].x * S, 3, this.sim.net.stations[s].z * S));
+    this.draft.geometry.dispose();
+    this.draft.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+    this.draft.computeLineDistances();
+  }
+
+  flyTo(x: number, z: number) {
+    const to = new THREE.Vector3(x * S, 0, z * S);
+    this.fly = { from: this.controls.target.clone(), to, camFrom: this.camera.position.clone(), t: 0 };
+  }
+
+  /** Képernyőpont → világ (projekcióhoz a HTML-címkékhez). */
+  project(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
+    const v = new THREE.Vector3(x * S, y, z * S).project(this.camera);
+    return { x: (v.x + 1) / 2 * this.canvas.clientWidth, y: (1 - v.y) / 2 * this.canvas.clientHeight, visible: v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1 };
+  }
+  camDistance() { return this.camera.position.distanceTo(this.controls.target); }
+
+  pick(clientX: number, clientY: number): Pick {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const targets: THREE.Object3D[] = [this.stations, this.rings, ...this.bodies.values(), ...this.roofs.values()];
+    const hit = ray.intersectObjects(targets, false)[0];
+    if (hit && hit.instanceId !== undefined) {
+      if (hit.object === this.stations || hit.object === this.rings) return { kind: 'station', idx: hit.instanceId };
+      for (const [m, mesh] of [...this.bodies, ...this.roofs]) {
+        if (mesh === hit.object) return { kind: 'vehicle', id: this.bodyIds.get(m)![hit.instanceId] };
+      }
+    }
+    // közelítő találat megállóra (kis zoomnál nehéz eltalálni)
+    const p = ray.ray.intersectPlane(new THREE.Plane(this.up, 0), new THREE.Vector3());
+    if (!p) return null;
+    let best = -1, bd = Math.max(4, this.camDistance() * 0.012);
+    this.sim.net.stations.forEach((s, i) => { const d = Math.hypot(s.x * S - p.x, s.z * S - p.z); if (d < bd) { bd = d; best = i; } });
+    return best >= 0 ? { kind: 'station', idx: best } : null;
+  }
+
+  update(alpha: number, dtReal: number) {
+    const sim = this.sim;
+    this.time += dtReal;
+    while (this.lineMeshes.length < sim.lines.length) this.addLineMesh(this.lineMeshes.length);
+
+    if (this.fly) {
+      this.fly.t = Math.min(1, this.fly.t + dtReal / 0.9);
+      const e = 1 - Math.pow(1 - this.fly.t, 3);
+      const off = this.fly.camFrom.clone().sub(this.fly.from);
+      if (off.length() > 450) off.setLength(450);
+      const tgt = this.fly.from.clone().lerp(this.fly.to, e);
+      this.controls.target.copy(tgt);
+      this.camera.position.copy(this.fly.camFrom.clone().lerp(this.fly.to.clone().add(off), e));
+      if (this.fly.t >= 1) this.fly = null;
+    }
+    this.controls.update();
+
+    this.dayNight();
+
+    // vonalak
+    const blink = 0.5 + 0.5 * Math.sin(this.time * 6);
+    for (const lm of this.lineMeshes) {
+      const l = sim.lines[lm.line];
+      lm.mesh.visible = l.active;
+      if (!l.active) continue;
+      const col = lm.mesh.geometry.getAttribute('color') as THREE.BufferAttribute;
+      lm.segRanges.forEach(([a, b], s) => {
+        let c: THREE.Color;
+        if (l.blockCount[s] > 0) c = this.tmpC.setRGB(0.15 + 0.6 * blink, 0.05, 0.05);
+        else if (this.heatMode) c = heat(segHeat(l.segHeat[s]), this.tmpC).lerp(lm.base, 0.18);
+        else c = this.tmpC.copy(lm.base);
+        for (let i = a; i < b; i++) col.setXYZ(i, c.r, c.g, c.b);
+      });
+      col.needsUpdate = true;
+    }
+
+    // megállók
+    sim.net.stations.forEach((s, i) => {
+      const c = sim.waitTotal[i] / sim.stationCap[i];
+      const h = 3 + 7 * Math.min(1.5, c);
+      this.tmpM.compose(new THREE.Vector3(s.x * S, h / 2, s.z * S), this.q.identity(), new THREE.Vector3(1.1, h, 1.1));
+      this.stations.setMatrixAt(i, this.tmpM);
+      heat(stHeat(c), this.tmpC);
+      this.stations.setColorAt(i, this.tmpC);
+      this.tmpM.makeTranslation(s.x * S, 1.6, s.z * S);
+      this.rings.setMatrixAt(i, this.tmpM);
+      this.rings.setColorAt(i, this.tmpC);
+    });
+    for (const m of [this.stations, this.rings]) { m.instanceMatrix.needsUpdate = true; m.instanceColor!.needsUpdate = true; }
+
+    // járművek
+    const counts = new Map<Mode, number>();
+    for (const m of this.bodies.keys()) { counts.set(m, 0); this.bodyIds.get(m)!.length = 0; }
+    for (const v of sim.vehicles) this.placeVehicle(v, alpha, counts, blink);
+    for (const [m, n] of counts) {
+      const b = this.bodies.get(m)!, r = this.roofs.get(m)!;
+      b.count = r.count = n;
+      for (const x of [b, r]) { x.instanceMatrix.needsUpdate = true; if (x.instanceColor) x.instanceColor.needsUpdate = true; }
+    }
+
+    // szerelők / rendőrök
+    let u = 0;
+    for (const un of sim.units) {
+      if (un.state === 'idle') continue;
+      this.q.setFromAxisAngle(this.up, -un.ang);
+      this.tmpM.compose(new THREE.Vector3(un.x * S, 0, un.z * S), this.q, new THREE.Vector3(1.6, 1.6, 1.6));
+      this.units.setMatrixAt(u, this.tmpM);
+      this.beacons.setMatrixAt(u, this.tmpM);
+      this.units.setColorAt(u, this.tmpC.set(un.kind === 'police' ? 0xf4f4f4 : 0xffa000));
+      const on = Math.sin(this.time * 14 + u) > 0;
+      this.beacons.setColorAt(u, this.tmpC.set(un.kind === 'police' ? (on ? 0x1e6bff : 0xff2020) : (on ? 0xffd000 : 0x664400)));
+      u++;
+    }
+    this.units.count = this.beacons.count = u;
+    for (const x of [this.units, this.beacons]) { x.instanceMatrix.needsUpdate = true; if (x.instanceColor) x.instanceColor.needsUpdate = true; }
+
+    // anomáliák pulzáló gyűrűi
+    let k = 0;
+    for (const a of sim.anomalies) {
+      if (!a.active || a.type === 'snow') continue;
+      const r = 6 + ((this.time * 12 + k * 3) % 14);
+      this.tmpM.compose(new THREE.Vector3(a.x * S, 2, a.z * S), this.q.identity(), new THREE.Vector3(r, 1, r));
+      this.markers.setMatrixAt(k++, this.tmpM);
+    }
+    this.markers.count = k;
+    this.markers.instanceMatrix.needsUpdate = true;
+
+    // hidak
+    for (const [id, parts] of this.city.bridges) {
+      const closed = sim.closedBridges.has(id);
+      for (const p of parts) (p.material as THREE.MeshLambertMaterial).color.set(closed ? (blink > 0.5 ? 0xd43c2c : 0x8a2a20) : 0x8a8f96);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private placeVehicle(v: Vehicle, alpha: number, counts: Map<Mode, number>, blink: number) {
+    const sim = this.sim, l = sim.lines[v.line];
+    const m = l.mode;
+    const i = counts.get(m)!;
+    if (i >= MAXV) return;
+    const u = Math.abs(v.u - v.prevU) < 0.5 ? v.prevU + (v.u - v.prevU) * alpha : v.u;
+    const p = sim.vehiclePos(v, u);
+    const off = 2 + ((v.line % 5) - 2) * 1.1;
+    const nx = -Math.sin(p.ang), nz = Math.cos(p.ang);
+    const y = m === 'metro' ? 0.4 : m === 'tram' ? 0.8 : 1.2;
+    this.q.setFromAxisAngle(this.up, -p.ang);
+    this.tmpM.compose(new THREE.Vector3(p.x * S + nx * off, y, p.z * S + nz * off), this.q, new THREE.Vector3(1, 1, 1));
+    const body = this.bodies.get(m)!, roof = this.roofs.get(m)!;
+    body.setMatrixAt(i, this.tmpM);
+    roof.setMatrixAt(i, this.tmpM);
+    body.setColorAt(i, this.tmpC.set(l.color));
+    if (v.broken) roof.setColorAt(i, this.tmpC.setRGB(blink, 0, 0));
+    else roof.setColorAt(i, heat(vehHeat(v.total / sim.capOf(v)), this.tmpC));
+    this.bodyIds.get(m)!.push(v.id);
+    counts.set(m, i + 1);
+  }
+
+  private dayNight() {
+    const h = this.sim.hourOfDay();
+    // 1 délben, 0 éjjel; lágy átmenet hajnalban/alkonyatkor
+    const d = Math.max(0, Math.min(1, (Math.cos(((h - 13) / 24) * Math.PI * 2) + 0.35) / 1.0));
+    const snow = this.sim.speedMul.surface < 1;
+    this.sun.intensity = 0.25 + 1.5 * d;
+    this.sun.color.setHSL(0.1, 0.5, 0.55 + 0.4 * d);
+    const ang = ((h - 6) / 12) * Math.PI;
+    this.sun.position.set(Math.cos(ang) * -700, 200 + Math.max(0, Math.sin(ang)) * 700, 300);
+    this.hemi.intensity = 0.35 + 0.85 * d;
+    const sky = new THREE.Color().setHSL(0.6, 0.45, 0.12 + 0.68 * d);
+    if (snow) sky.lerp(new THREE.Color(0xdfe6ee), 0.5);
+    this.renderer.setClearColor(sky);
+    (this.scene.fog as THREE.Fog).color.copy(sky);
+    (this.city.ground.material as THREE.MeshLambertMaterial).color.set(snow ? 0xf2f5f8 : 0xd9d3c3);
+    this.city.buildingMat.emissive.setRGB(0.32 * (1 - d), 0.24 * (1 - d), 0.08 * (1 - d));
+  }
+}
+
+function vehicleGeo(m: Mode, d: { len: number; w: number; h: number }) {
+  const g = new THREE.BoxGeometry(d.len, d.h, d.w).translate(0, d.h / 2, 0);
+  if (m === 'metro') { // lekerekített orr: kúp a menetirányban
+    const nose = new THREE.CylinderGeometry(0.01, d.w / 2, 1.2, 4).rotateZ(-Math.PI / 2).translate(d.len / 2 + 0.5, d.h / 2, 0);
+    return mergeSimple([g, nose]);
+  }
+  return g;
+}
+
+/** Minimális geometria-összefűzés (nem-indexelt). */
+function mergeSimple(geos: THREE.BufferGeometry[]) {
+  const parts = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+  const pos: number[] = [], nor: number[] = [];
+  for (const g of parts) {
+    pos.push(...(g.getAttribute('position').array as Float32Array));
+    nor.push(...(g.getAttribute('normal').array as Float32Array));
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  return out;
+}

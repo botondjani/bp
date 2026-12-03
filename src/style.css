@@ -1,0 +1,96 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; font: 13px/1.35 system-ui, -apple-system, 'Segoe UI', sans-serif; color: #eef2f6; background: #0c1620; }
+#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.hidden { display: none !important; }
+button { font: inherit; color: #eef2f6; background: #2a3a4c; border: 1px solid #3f556c; border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+button:hover:not(:disabled) { background: #36506a; }
+button:disabled { opacity: .45; cursor: default; }
+button.on { background: #ffb000; color: #1a1a1a; border-color: #ffb000; }
+.panel, #hud > div, #side, #info, #draftbar { background: rgba(14, 24, 35, .86); border: 1px solid rgba(255, 255, 255, .08); border-radius: 10px; backdrop-filter: blur(4px); }
+
+/* HUD */
+#hud { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; gap: 8px; align-items: stretch; pointer-events: none; }
+#hud > div { padding: 7px 12px; pointer-events: auto; }
+.meter { flex: 1; min-width: 220px; }
+.meterlabel { font-size: 12px; opacity: .85; margin-bottom: 5px; }
+.meterlabel b { font-size: 15px; color: #fff; }
+.bar { height: 12px; background: #24313f; border-radius: 6px; overflow: hidden; }
+#angerBar { height: 100%; width: 0; transition: width .3s, background .3s; }
+#clock, #score { font-size: 16px; font-weight: 700; white-space: nowrap; }
+.sub { font-size: 11px; opacity: .7; white-space: nowrap; }
+.res { display: flex; gap: 12px; align-items: center; white-space: nowrap; }
+.btns { display: flex; gap: 4px; align-items: center; }
+
+/* jobb oldali eseménylista */
+#side { position: fixed; top: 74px; right: 10px; width: 290px; max-height: calc(100vh - 130px); overflow-y: auto; padding: 8px; }
+#side h3 { margin: 4px 4px 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; opacity: .7; }
+.card { background: #1b2a3a; border-left: 4px solid #ff3b30; border-radius: 7px; padding: 7px 9px; margin-bottom: 7px; cursor: pointer; }
+.card:hover { background: #22354a; }
+.card.crowd_surge, .card.snow, .card.driver_shortage { border-left-color: #ffb000; }
+.card.repl { border-left-color: #ff7a00; cursor: default; }
+.ct { display: flex; gap: 6px; align-items: center; }
+.ct .left { margin-left: auto; font-size: 11px; opacity: .65; }
+.cp { font-size: 12px; opacity: .8; margin: 2px 0 5px; }
+.ca { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.ca button { font-size: 12px; padding: 3px 7px; }
+.status { font-size: 12px; color: #ffd36b; }
+.empty { opacity: .6; padding: 6px; font-style: italic; }
+
+/* infópanel */
+#info { position: fixed; left: 10px; bottom: 50px; width: 260px; padding: 10px 12px; }
+.it { font-size: 15px; font-weight: 700; margin-bottom: 6px; }
+.row { display: flex; justify-content: space-between; padding: 2px 0; border-bottom: 1px dashed rgba(255,255,255,.07); }
+.chips { margin: 8px 0; display: flex; gap: 4px; flex-wrap: wrap; }
+.chip { display: inline-block; padding: 1px 7px; border-radius: 4px; color: #111; font-weight: 700; font-size: 12px; }
+#info > button, .btnrow button { margin-top: 8px; width: 100%; }
+.btnrow { display: flex; gap: 6px; }
+.hint { font-size: 11px; opacity: .6; margin-top: 6px; }
+
+#draftbar { position: fixed; left: 50%; transform: translateX(-50%); top: 74px; padding: 8px 12px; display: flex; gap: 6px; align-items: center; max-width: 60vw; flex-wrap: wrap; border-color: #ff7a00; }
+#draftbar .sep { width: 10px; }
+#draftbar .go { background: #ff7a00; border-color: #ff7a00; color: #111; font-weight: 700; }
+
+#toast { position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%) translateY(20px); background: #ff3b30; color: #fff; padding: 7px 14px; border-radius: 8px; opacity: 0; transition: .25s; pointer-events: none; font-weight: 600; }
+#toast.show { opacity: 1; transform: translateX(-50%); }
+
+/* BKV INFO sáv */
+#ticker { position: fixed; left: 0; right: 0; bottom: 0; height: 36px; display: flex; align-items: center; background: #101010; border-top: 3px solid #ffd200; }
+#ticker .tag { background: #ffd200; color: #111; font-weight: 800; padding: 0 12px; height: 100%; display: flex; align-items: center; letter-spacing: .05em; }
+#ticker .track { flex: 1; overflow: hidden; white-space: nowrap; position: relative; height: 100%; }
+#tickerText { position: absolute; top: 50%; left: 0; transform: translate(100vw, -50%); font: 600 15px/1 ui-monospace, 'Courier New', monospace; color: #ffd200; }
+@keyframes scroll { from { transform: translate(100vw, -50%); } to { transform: translate(-100%, -50%); } }
+
+/* címkék és pinek */
+#labels, #pins { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.label { position: absolute; left: 0; top: 0; margin: -10px 0 0 -20px; min-width: 40px; text-align: center; font-size: 11px; font-weight: 700; color: #fff; background: rgba(20, 30, 40, .75); padding: 1px 5px; border-radius: 4px; white-space: nowrap; }
+.label.yellow { background: rgba(190, 140, 0, .9); }
+.label.red { background: rgba(210, 40, 30, .92); }
+.pin { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; }
+.pin > span { display: block; margin: -36px 0 0 -16px; width: 32px; height: 32px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #ff3b30; box-shadow: 0 2px 8px rgba(0,0,0,.4); animation: bob 1s ease-in-out infinite alternate; text-align: center; line-height: 32px; font-size: 16px; }
+/* az ikon visszaforgatása */
+.pin > span > i { display: block; transform: rotate(45deg); font-style: normal; }
+@keyframes bob { to { margin-top: -42px; } }
+.popcard { position: absolute; left: 22px; top: -70px; width: 260px; background: #fffbe6; color: #222; border: 2px solid #ffb000; border-radius: 8px; padding: 7px 9px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.35); animation: pop .3s ease-out; }
+.popcard b { display: block; margin-bottom: 3px; color: #b3261e; }
+@keyframes pop { from { transform: scale(.6); opacity: 0; } }
+
+/* modálok */
+#modal, #start { position: fixed; inset: 0; background: rgba(5, 10, 16, .7); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.dlg { background: #142231; border: 1px solid #2f4357; border-radius: 14px; padding: 22px 26px; max-width: 560px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+.dlg h1 { margin: 0 0 6px; font-size: 34px; color: #ffd200; }
+.dlg h2 { margin: 0 0 8px; color: #ffd200; }
+.dlg .lead { font-size: 15px; }
+.dlg ul { padding-left: 18px; }
+.dlg li { margin: 4px 0; }
+.dlg > button { margin-top: 12px; font-size: 16px; padding: 9px 20px; background: #ffd200; color: #111; border: 0; font-weight: 700; }
+.ups { display: flex; gap: 10px; margin-top: 12px; }
+.ups button { flex: 1; display: flex; flex-direction: column; gap: 4px; padding: 12px; text-align: left; }
+.ups span { font-size: 12px; opacity: .8; }
+.over h2 { color: #ff6b5b; font-size: 26px; }
+.stats { display: flex; gap: 10px; margin: 14px 0; }
+.stats div { flex: 1; background: #1c2e40; border-radius: 8px; padding: 10px; text-align: center; }
+.stats b { display: block; font-size: 18px; color: #ffd200; }
+.stats span { font-size: 11px; opacity: .7; }
+table { width: 100%; border-collapse: collapse; }
+td { padding: 3px 6px; border-bottom: 1px solid #23374b; }
+tr.me td { color: #ffd200; font-weight: 700; }

@@ -8,7 +8,7 @@ import { Terrain, WATER_Y } from './terrain';
 
 const BOATS = 7;
 
-export type Pick = { kind: 'station'; idx: number } | { kind: 'vehicle'; id: number } | null;
+export type Pick = { kind: 'station'; idx: number } | { kind: 'vehicle'; id: number } | { kind: 'line'; idx: number } | { kind: 'bridge'; id: string } | null;
 
 const GREEN = new THREE.Color(0x2ecc40), YELLOW = new THREE.Color(0xffdc00), RED = new THREE.Color(0xff3b30);
 export function heat(t: number, out = new THREE.Color()) {
@@ -41,6 +41,7 @@ export class View {
   controls: OrbitControls;
   city: City;
   heatMode = true;
+  highlight = -1; // kiemelt vonal
   private sun = new THREE.DirectionalLight(0xffffff, 1.6);
   private hemi = new THREE.HemisphereLight(0xdfefff, 0x7a6a55, 1.1);
   private lineMeshes: LineMesh[] = [];
@@ -60,6 +61,7 @@ export class View {
   private tmpC = new THREE.Color();
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3(0, 1, 0);
+  private white = new THREE.Color(1, 1, 1);
   private time = 0;
   private ter!: Terrain;
   private boats!: THREE.InstancedMesh;
@@ -195,10 +197,19 @@ export class View {
     }
     // közelítő találat megállóra (kis zoomnál nehéz eltalálni)
     const p = ray.intersectObjects(this.city.ground, false)[0]?.point ?? ray.ray.intersectPlane(new THREE.Plane(this.up, 0), new THREE.Vector3());
-    if (!p) return null;
-    let best = -1, bd = Math.max(4, this.camDistance() * 0.012);
-    this.sim.net.stations.forEach((s, i) => { const d = Math.hypot(s.x * S - p.x, s.z * S - p.z); if (d < bd) { bd = d; best = i; } });
-    return best >= 0 ? { kind: 'station', idx: best } : null;
+    if (p) {
+      let best = -1, bd = Math.max(4, this.camDistance() * 0.012);
+      this.sim.net.stations.forEach((s, i) => { const d = Math.hypot(s.x * S - p.x, s.z * S - p.z); if (d < bd) { bd = d; best = i; } });
+      if (best >= 0) return { kind: 'station', idx: best };
+    }
+    // híd, majd vonal
+    const decks = [...this.city.bridges].flatMap(([id, parts]) => parts.map((m) => [id, m] as const));
+    const bh = ray.intersectObjects(decks.map(([, m]) => m), false)[0];
+    if (bh) return { kind: 'bridge', id: decks.find(([, m]) => m === bh.object)![0] };
+    ray.params.Line = { threshold: 1 };
+    const lh = ray.intersectObjects(this.lineMeshes.filter((l) => l.mesh.visible).map((l) => l.mesh), false)[0];
+    if (lh) return { kind: 'line', idx: this.lineMeshes.find((l) => l.mesh === lh.object)!.line };
+    return null;
   }
 
   update(alpha: number, dtReal: number) {
@@ -232,6 +243,7 @@ export class View {
         if (l.blockCount[s] > 0) c = this.tmpC.setRGB(0.15 + 0.6 * blink, 0.05, 0.05);
         else if (this.heatMode) c = heat(segHeat(l.segHeat[s]), this.tmpC).lerp(lm.base, 0.18);
         else c = this.tmpC.copy(lm.base);
+        if (lm.line === this.highlight) c.lerp(this.white, 0.25 + 0.35 * blink);
         for (let i = a; i < b; i++) col.setXYZ(i, c.r, c.g, c.b);
       });
       col.needsUpdate = true;

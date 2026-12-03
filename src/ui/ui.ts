@@ -119,6 +119,12 @@ export class UI {
       case 'plus': err = sim.adjustLine(id, 1); break;
       case 'minus': err = sim.adjustLine(id, -1); break;
       case 'flyst': { const s = sim.net.stations[id]; this.view.flyTo(s.x, s.z); break; }
+      case 'crowd': err = sim.crowdControl(id); if (!err) this.say('Rendőrök indulnak a tömeghez. Kérjük, ne tapsoljanak.'); break;
+      case 'boostConn': err = sim.boostConnections(id); break;
+      case 'lineRepl': err = sim.lineReplacement(id); if (!err) this.say(`Pótlóbuszok indulnak a(z) ${sim.lines[id].name} vonal mentén.`); break;
+      case 'draftFrom': this.draft = [id]; this.view.setDraft(this.draft); break;
+      case 'selLine': this.selected = { kind: 'line', idx: id }; break;
+      case 'close': this.selected = null; break;
       case 'draftGo': {
         const r = sim.createReplacement(this.draft ?? [], this.draftBuses);
         if (typeof r === 'string') err = r;
@@ -264,12 +270,8 @@ export class UI {
     if (sig === this.sideSig) return;
     this.sideSig = sig;
     const card = (a: Anomaly) => {
-      const u = a.unit !== null ? sim.units[a.unit] : null;
       const left = Math.max(0, Math.ceil(a.end - sim.t));
-      let action = '';
-      if (a.fixKind && !u) action = `<button data-act="dispatch" data-id="${a.id}">${a.fixKind === 'mechanic' ? '🔧 Szerelő' : '🚓 Rendőr'} kiküldése</button>`;
-      else if (u) action = `<span class="status">${u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`}</span>`;
-      if (a.type === 'metro_outage') action += `<button data-act="autorepl" data-id="${a.id}">🚌 Pótlóbusz</button>`;
+      const action = this.anomalyActions(a);
       return `<div class="card ${a.type}" data-act="fly" data-id="${a.id}">
         <div class="ct">${ICON[a.type]} <b>${esc(a.title)}</b><span class="left">~${left}p</span></div>
         <div class="cp">${esc(a.place)}</div>
@@ -283,36 +285,98 @@ export class UI {
 
   private updateInfo() {
     const sim = this.sim, p = this.selected, el = $('info');
+    this.view.highlight = p?.kind === 'line' ? p.idx : p?.kind === 'vehicle' ? sim.vehicles.find((v) => v.id === p.id)?.line ?? -1 : -1;
     if (!p) { el.classList.add('hidden'); return; }
     el.classList.remove('hidden');
-    if (p.kind === 'station') {
-      const s = p.idx, st = sim.net.stations[s];
-      const c = sim.waitTotal[s] / sim.stationCap[s];
-      const lines = sim.lines.filter((l) => l.active && l.stops.includes(s));
-      const cd = Math.max(0, sim.announceReady - sim.t);
-      el.innerHTML = `<div class="it">🚏 ${esc(st.name)}</div>
-        <div class="row"><span>Várakozók</span><b>${Math.round(sim.waitTotal[s])}</b></div>
-        <div class="row"><span>Zsúfoltság</span><b>${pct(c)}</b></div>
-        <div class="row"><span>Idegesség</span><b>${pct(sim.stationAnger[s])}</b></div>
-        <div class="chips">${lines.map((l) => `<span class="chip" style="background:${l.color}">${l.name}</span>`).join('')}</div>
-        <button data-act="announce" data-id="${s}" ${cd > 0 ? 'disabled' : ''}>📢 Utastájékoztatás ${cd > 0 ? `(${Math.ceil(cd)}p)` : ''}</button>
-        <div class="hint">A bemondás a várakozók egy részét a közeli megállók felé tereli, és nyugtat.</div>`;
-    } else {
+    let html = '';
+    if (p.kind === 'station') html = this.stationPanel(p.idx);
+    else if (p.kind === 'line') html = this.linePanel(p.idx);
+    else if (p.kind === 'bridge') html = this.bridgePanel(p.id);
+    else {
       const v = sim.vehicles.find((x) => x.id === p.id);
       if (!v) { this.selected = null; return; }
-      const l = sim.lines[v.line];
-      const rk = l.mode === 'replacement' ? null : l.mode;
-      const cd = Math.max(0, sim.boostReady - sim.t);
-      el.innerHTML = `<div class="it"><span class="chip" style="background:${l.color}">${l.name}</span> ${modeName(l.mode)}</div>
-        <div class="row"><span>Utasok</span><b>${Math.round(v.total)} / ${Math.round(sim.capOf(v))}</b></div>
-        <div class="row"><span>Telítettség</span><b>${pct(v.total / sim.capOf(v))}</b></div>
-        <div class="row"><span>Idegesség</span><b>${pct(v.anger)}</b></div>
-        <div class="row"><span>Állapot</span><b>${v.broken ? '💥 lerobbant' : v.retire ? '↩ garázsba megy' : '✓ közlekedik'}</b></div>
-        <div class="row"><span>Járművek a vonalon</span><b>${sim.activeVehicles(l)}</b></div>
-        ${rk ? `<div class="btnrow"><button data-act="plus" data-id="${l.idx}" ${cd > 0 || sim.reserves[rk] < 1 ? 'disabled' : ''}>＋ Sűrítés (${sim.reserves[rk]} tartalék)</button>
-        <button data-act="minus" data-id="${l.idx}">－ Ritkítás</button></div>` : ''}
-        <button data-act="announceLine" data-id="${l.idx}" ${sim.t < sim.announceReady ? 'disabled' : ''}>📢 Bemondás a vonalon</button>`;
+      html = `<div class="row"><span>Utasok</span><b>${Math.round(v.total)} / ${Math.round(sim.capOf(v))} (${pct(v.total / sim.capOf(v))})</b></div>
+        <div class="row"><span>Állapot</span><b>${v.broken ? '💥 áll' : v.retire ? '↩ garázsba megy' : '✓ közlekedik'}</b></div>
+        <div class="row"><span>Utasok idegessége</span><b>${pct(v.anger)}</b></div>` + this.linePanel(v.line);
     }
+    el.innerHTML = html + '<button class="close" data-act="close">✕</button>';
+  }
+
+  private chip(li: number) {
+    const l = this.sim.lines[li];
+    return `<span class="chip" data-act="selLine" data-id="${li}" style="background:${l.color}">${esc(l.name)}</span>`;
+  }
+
+  /** Az entitáshoz kapcsolódó aktív események és a rájuk adható válaszok. */
+  private related(list: Anomaly[]) {
+    if (!list.length) return '';
+    return '<div class="sub2">Aktív események</div>' + list.map((a) => `<div class="mini"><b>${ICON[a.type] ?? '⚠️'} ${esc(a.title)}</b><div class="ca">${this.anomalyActions(a)}</div></div>`).join('');
+  }
+
+  private stationPanel(s: number) {
+    const sim = this.sim, st = sim.net.stations[s];
+    const c = sim.waitTotal[s] / sim.stationCap[s];
+    const lines = sim.lines.filter((l) => l.active && l.stops.includes(s));
+    const terminal = lines.some((l) => l.mode === 'rail' || l.mode === 'volan');
+    const cd = Math.max(0, sim.announceReady - sim.t);
+    const rel = sim.anomalies.filter((a) => a.active && (a.station === s || a.segs.some(({ line, seg }) => sim.lines[line].stops[seg] === s || sim.lines[line].stops[seg + 1] === s)));
+    const police = sim.units.some((u) => u.station === s);
+    return `<div class="it">${st.external ? '🚧' : terminal ? '🚉' : '🚏'} ${esc(st.name)}</div>
+      ${st.external ? '<div class="hint">Városhatár: innen érkeznek és ide távoznak az elővárosi utasok.</div>' : ''}
+      <div class="row"><span>Várakozók</span><b>${Math.round(sim.waitTotal[s])}</b></div>
+      <div class="row"><span>Zsúfoltság</span><b>${pct(c)}</b></div>
+      <div class="row"><span>Idegesség</span><b>${pct(sim.stationAnger[s])}</b></div>
+      <div class="chips">${lines.map((l) => this.chip(l.idx)).join('')}</div>
+      <div class="acts">
+        <button data-act="announce" data-id="${s}" ${cd > 0 ? 'disabled' : ''}>📢 Utastájékoztatás ${cd > 0 ? `(${Math.ceil(cd)}p)` : ''}</button>
+        <button data-act="crowd" data-id="${s}" ${police ? 'disabled' : ''}>🚓 Rendőri tömegirányítás${police ? ' (úton)' : ''}</button>
+        <button data-act="boostConn" data-id="${s}">➕ Csatlakozó járatok sűrítése</button>
+        <button data-act="draftFrom" data-id="${s}">🚌 Pótlóbusz innen…</button>
+      </div>` + this.related(rel);
+  }
+
+  private linePanel(li: number) {
+    const sim = this.sim, l = sim.lines[li];
+    const vs = sim.vehicles.filter((v) => v.line === li && !v.retire);
+    const load = vs.length ? vs.reduce((a, v) => a + v.total / sim.capOf(v), 0) / vs.length : 0;
+    const rk = l.mode === 'replacement' ? null : l.mode;
+    const bcd = Math.max(0, sim.boostReady - sim.t), acd = Math.max(0, sim.announceReady - sim.t);
+    const blocked = l.blockCount.filter((c) => c > 0).length;
+    const plusLabel = l.mode === 'rail' ? '🚆 Pótvonat' : l.mode === 'volan' ? '🚌 Betétjárat' : '＋ Sűrítés';
+    const rel = sim.anomalies.filter((a) => a.active && (a.line === li || a.segs.some((x) => x.line === li)));
+    return `<div class="it">${this.chip(li)} ${modeName(l.mode)}</div>
+      <div class="hint">${esc(l.stops.map((s) => sim.net.stations[s].name).join(' – '))}</div>
+      <div class="row"><span>Járművek</span><b>${sim.activeVehicles(l)}</b></div>
+      <div class="row"><span>Átlagos telítettség</span><b>${pct(load)}</b></div>
+      <div class="row"><span>Lezárt szakasz</span><b>${blocked || 'nincs'}</b></div>
+      <div class="acts">
+        ${rk ? `<div class="btnrow"><button data-act="plus" data-id="${li}" ${bcd > 0 || sim.reserves[rk] < 1 ? 'disabled' : ''}>${plusLabel} (${sim.reserves[rk]} tartalék)</button>
+        <button data-act="minus" data-id="${li}">－ Ritkítás</button></div>` : `<button data-act="disband" data-id="${li}">✕ Pótlóvonal megszüntetése</button>`}
+        <button data-act="announceLine" data-id="${li}" ${acd > 0 ? 'disabled' : ''}>📢 Bemondás a vonalon</button>
+        ${rk ? `<button data-act="lineRepl" data-id="${li}" ${sim.busPool < 1 ? 'disabled' : ''}>🚌 Pótlóbusz ${blocked ? 'a lezárt szakaszon' : 'a vonal mentén'} (${sim.busPool} szabad)</button>` : ''}
+      </div>` + this.related(rel);
+  }
+
+  private bridgePanel(id: string) {
+    const sim = this.sim, b = sim.net.bridges.find((x) => x.id === id)!;
+    const lines = sim.lines.filter((l) => l.active && l.geom.segBridge.includes(id));
+    const closed = sim.closedBridges.has(id);
+    const rel = sim.anomalies.filter((a) => a.active && a.bridge === id);
+    return `<div class="it">🌉 ${esc(b.name)}</div>
+      <div class="row"><span>Állapot</span><b>${closed ? '⛔ lezárva' : '✓ járható'}</b></div>
+      <div class="sub2">Áthaladó vonalak</div><div class="chips">${lines.map((l) => this.chip(l.idx)).join('') || '<i>nincs</i>'}</div>
+      ${closed ? '' : '<div class="hint">Lezárás esetén a vonalak a hídnál visszafordulnak; pótlóbusz a legközelebbi nyitott hídon kel át.</div>'}` + this.related(rel);
+  }
+
+  /** Az esemény kártyáján és az infópanelen megjelenő akciógombok. */
+  private anomalyActions(a: Anomaly) {
+    const sim = this.sim;
+    const u = a.unit !== null ? sim.units[a.unit] : null;
+    let action = '';
+    if (a.fixKind && !u) action = `<button data-act="dispatch" data-id="${a.id}">${a.fixKind === 'mechanic' ? '🔧 Szerelő' : '🚓 Rendőr'} kiküldése</button>`;
+    else if (u) action = `<span class="status">${u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`}</span>`;
+    if (a.type === 'metro_outage') action += `<button data-act="autorepl" data-id="${a.id}">🚌 Pótlóbusz</button>`;
+    return action;
   }
 
   private updateDraftBar() {

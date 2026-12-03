@@ -37,7 +37,7 @@ export interface Anomaly {
 export interface Unit {
   id: number; kind: 'mechanic' | 'police'; home: Vec2; x: number; z: number; ang: number;
   state: 'idle' | 'go' | 'work' | 'back'; path: { pts: Vec2[]; cum: number[] } | null; d: number;
-  anomaly: number | null; work: number;
+  anomaly: number | null; station: number | null; work: number;
 }
 export interface SimEvent { kind: 'anomaly' | 'resolved' | 'info' | 'gameover' | 'upgrade'; text: string; anomaly?: number }
 export type ReserveKey = Exclude<Mode, 'replacement'>;
@@ -117,7 +117,7 @@ export class Sim {
     }
     let uid = 0;
     for (const d of this.net.def.depots) {
-      this.units.push({ id: uid++, kind: d.kind, home: [d.x, d.z], x: d.x, z: d.z, ang: 0, state: 'idle', path: null, d: 0, anomaly: null, work: 0 });
+      this.units.push({ id: uid++, kind: d.kind, home: [d.x, d.z], x: d.x, z: d.z, ang: 0, state: 'idle', path: null, d: 0, anomaly: null, station: null, work: 0 });
     }
     this.nextAnomaly = C.ANOMALY_FIRST;
     this.rebuildRouting();
@@ -547,23 +547,56 @@ export class Sim {
     if (!a || !a.active) return 'Nincs ilyen aktív esemény.';
     if (!a.fixKind) return 'Ezt nem lehet kiküldött egységgel megoldani.';
     if (a.unit !== null) return 'Már úton van valaki.';
+    const u = this.sendUnit(a.fixKind, [a.x, a.z]);
+    if (typeof u === 'string') return u;
+    u.anomaly = a.id; a.unit = u.id;
+    return null;
+  }
+
+  /** A legközelebbi szabad egység kiküldése egy helyszínre. */
+  private sendUnit(kind: 'mechanic' | 'police', to: Vec2): Unit | string {
     let best: Unit | null = null, bestD = Infinity, bestPath: Vec2[] | null = null;
     for (const u of this.units) {
-      if (u.kind !== a.fixKind || u.state !== 'idle') continue;
-      const p = this.net.roadPath([u.x, u.z], [a.x, a.z], this.closedBridges);
+      if (u.kind !== kind || u.state !== 'idle') continue;
+      const p = this.net.roadPath([u.x, u.z], to, this.closedBridges);
       if (!p) continue;
       const len = p.slice(1).reduce((s, q, i) => s + dist(p[i], q), 0);
       if (len < bestD) { bestD = len; best = u; bestPath = p; }
     }
-    if (!best || !bestPath) return a.fixKind === 'mechanic' ? 'Nincs szabad szerelő.' : 'Nincs szabad rendőr.';
-    best.state = 'go'; best.anomaly = a.id; best.path = mkPath(bestPath); best.d = 0;
-    a.unit = best.id;
+    if (!best || !bestPath) return kind === 'mechanic' ? 'Nincs szabad szerelő.' : 'Nincs szabad rendőr.';
+    best.state = 'go'; best.path = mkPath(bestPath); best.d = 0; best.anomaly = null; best.station = null;
+    return best;
+  }
+
+  /** Rendőri tömegirányítás egy megállóban: a helyszínen töltött idő után a tömeg feloszlik/átterelődik. */
+  crowdControl(s: number): string | null {
+    if (this.units.some((u) => u.station === s)) return 'Már úton van egy járőr.';
+    const u = this.sendUnit('police', this.stPt(s));
+    if (typeof u === 'string') return u;
+    u.station = s;
     return null;
+  }
+
+  /** Csatlakozó járatok sűrítése egy megállóban: a legterheltebb városi vonal kap tartalékot. */
+  boostConnections(s: number): string | null {
+    const cand = this.lines.filter((l) => l.active && !l.temp && l.stops.includes(s) && l.mode !== 'rail' && l.mode !== 'volan' && this.reserves[l.mode as ReserveKey] > 0);
+    if (!cand.length) return 'Nincs tartalék a csatlakozó vonalakhoz.';
+    const best = cand.reduce((a, b) => (Math.max(...b.segHeat) > Math.max(...a.segHeat) ? b : a));
+    return this.adjustLine(best.idx, 1);
+  }
+
+  /** Pótlóbusz a vonal mentén: a lezárt szakaszokon, ha vannak, különben a teljes vonalon. */
+  lineReplacement(line: number): string | null {
+    const l = this.lines[line];
+    const blocked = l.blockCount.map((c, i) => (c > 0 ? i : -1)).filter((i) => i >= 0);
+    const stops = blocked.length ? l.stops.slice(Math.min(...blocked), Math.max(...blocked) + 2) : l.stops;
+    const r = this.createReplacement(stops, Math.min(3, this.busPool));
+    return typeof r === 'string' ? r : null;
   }
 
   private sendHome(u: Unit) {
     const p = this.net.roadPath([u.x, u.z], u.home, this.closedBridges) ?? [[u.x, u.z], u.home] as Vec2[];
-    u.state = 'back'; u.path = mkPath(p); u.d = 0; u.anomaly = null;
+    u.state = 'back'; u.path = mkPath(p); u.d = 0; u.anomaly = null; u.station = null;
   }
 
   private updateUnits(dt: number) {
@@ -577,7 +610,7 @@ export class Sim {
           if (u.state === 'back') { u.state = 'idle'; u.path = null; }
           else {
             const a = this.anomalies.find((x) => x.id === u.anomaly);
-            u.state = 'work'; u.work = (a?.fixTime ?? 0) * this.unitWorkMul;
+            u.state = 'work'; u.work = (u.station !== null ? C.CROWD_WORK : a?.fixTime ?? 0) * this.unitWorkMul;
           }
         }
       } else if (u.state === 'work') {
@@ -585,6 +618,10 @@ export class Sim {
         if (u.work <= 0) {
           const a = this.anomalies.find((x) => x.id === u.anomaly);
           if (a) { a.unit = null; this.resolve(a, true); }
+          if (u.station !== null) {
+            this.redirect(u.station, 0.4, 0);
+            this.events.push({ kind: 'info', text: `${this.net.stations[u.station].name}: a rendőrség rendezte a tömeget.` });
+          }
           this.sendHome(u);
         }
       }
@@ -704,7 +741,7 @@ export class Sim {
       case 'more_mechanics': case 'more_police': {
         const kind = key === 'more_mechanics' ? 'mechanic' : 'police';
         const home = this.units.find((u) => u.kind === kind)!.home;
-        this.units.push({ id: this.units.length, kind, home, x: home[0], z: home[1], ang: 0, state: 'idle', path: null, d: 0, anomaly: null, work: 0 });
+        this.units.push({ id: this.units.length, kind, home, x: home[0], z: home[1], ang: 0, state: 'idle', path: null, d: 0, anomaly: null, station: null, work: 0 });
         break;
       }
       case 'big_buses': this.busCapMul *= 1.4; break;

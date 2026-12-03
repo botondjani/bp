@@ -40,3 +40,4 @@ export const GIVE_UP = 0.06;          // elérhetetlen célú várakozók ekkora
 export const EXT_GEN = 1.0;           // városhatári csomópontok utasgenerálási szorzója
 export const EXT_ATTR = 1.0;          // a kifelé utazók vonzásának szorzója
 export const EXT_SWING = 0.6;         // napszakos kilengés (reggel be, este ki)
+export const CROWD_WORK = 8;         // rendőri tömegirányítás ideje (perc)

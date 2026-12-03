@@ -18,6 +18,8 @@ npm run build    # dist/index.html – egyetlen önálló fájl, duplakattintás
   - `city.ts` – két part, süllyesztett Duna kőrakparttal, Margit-sziget, bérházak tetővel, erdők, sétahajók.
   - `landmarks.ts` – Országház, Bazilika, Budavári Palota, Mátyás-templom, Halászbástya, Citadella és Szabadság-szobor, Hősök tere, Nyugati és Keleti pályaudvar, Nagy Vásárcsarnok, Dohány utcai zsinagóga, margitszigeti víztorony; hidak saját szerkezettel (Lánchíd kőkapukkal és láncokkal, Erzsébet és Szabadság híd függesztve, Margit híd ívekkel).
   - `kit.ts` – a sok kis alakzatot egyetlen csúcsszínezett mesh-be fűzi (kevés draw call).
+  - `vehicles.ts` – járműmodellek (festett karosszéria, üveg/lámpák, kerekek/áramszedő külön): kétkocsis metró, háromtagú villamos, troli áramszedővel, busz, távolsági Volánbusz, mozdony + kocsik.
+  - Éjszaka: eljárásos ablakok a bérházakon (véletlenszerűen világítanak), díszkivilágított épületek, fényfüzérek a hidakon, rakparti lámpasor, világító járműablakok; nappal árnyékok.
 - `src/ui/` – HTML overlay: HUD, eseménylista, infópanel, BKV INFO sáv, modálok, WebAudio hangok.
 
 ## Játékmenet röviden

@@ -87,7 +87,7 @@
     { "id": "gellerthegy", "name": "Gellért-hegy", "x": -0.8, "z": 1.22, "r": 0.38 },
     { "id": "var", "name": "Budavári Palota", "x": -1.15, "z": 0.2, "r": 0.15 },
     { "id": "matyas", "name": "Mátyás-templom és Halászbástya", "x": -1.5, "z": -0.42, "r": 0.12 },
-    { "id": "hosok", "name": "Hősök tere", "x": 1.66, "z": -2.0, "r": 0.17 },
+    { "id": "hosok", "name": "Hősök tere", "x": 1.66, "z": -2.0, "r": 0.2 },
     { "id": "nyugati_pu", "name": "Nyugati pályaudvar", "x": 0.36, "z": -1.42, "r": 0.14 },
     { "id": "keleti_pu", "name": "Keleti pályaudvar", "x": 2.25, "z": -0.5, "r": 0.2 },
     { "id": "vasarcsarnok", "name": "Nagy Vásárcsarnok", "x": 0.56, "z": 1.2, "r": 0.1 },

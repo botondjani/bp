@@ -7,6 +7,8 @@ export class Kit {
   private pos: number[] = [];
   private col: number[] = [];
   private stack: THREE.Matrix4[] = [new THREE.Matrix4()];
+  /** Díszkivilágítás pontjai (világkoordinátában), éjjel világítanak. */
+  lights: THREE.Vector3[] = [];
   private c = new THREE.Color();
 
   /** Lokális koordináta-rendszer: eltolás + forgatás (Y körül) + skála. */
@@ -57,12 +59,22 @@ export class Kit {
     return this.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), seg, r, 5, false), color);
   }
 
-  mesh(): THREE.Mesh {
+  /** Fénypont a lokális koordináta-rendszerben. */
+  light(x: number, y: number, z: number) {
+    this.lights.push(new THREE.Vector3(x, y, z).applyMatrix4(this.top()));
+    return this;
+  }
+
+  geometry(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     g.computeVertexNormals();
-    return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    return g;
+  }
+
+  mesh(): THREE.Mesh {
+    return new THREE.Mesh(this.geometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
   }
 }
 

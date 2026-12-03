@@ -4,7 +4,7 @@ export type Mode = 'metro' | 'tram' | 'trolley' | 'bus' | 'volan' | 'rail' | 're
 
 /** Járművek alapszíne típusonként. */
 export const MODE_COLOR: Record<Mode, string> = {
-  metro: '#8e44ad', tram: '#ffd200', trolley: '#e2231a', bus: '#1e6fd9', volan: '#ff8c1a', rail: '#55626f', replacement: '#00b3b3',
+  metro: '#8e44ad', tram: '#ffd200', trolley: '#e2231a', bus: '#1e6fd9', volan: '#ff8c1a', rail: '#7d8b99', replacement: '#00b3b3',
 };
 export const MODE_NAME: Record<Mode, string> = {
   metro: 'metró', tram: 'villamos', trolley: 'troli', bus: 'busz', volan: 'Volánbusz', rail: 'vonat', replacement: 'pótlóbusz',

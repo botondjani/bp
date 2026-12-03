@@ -5,6 +5,7 @@ import type { Sim, Vehicle } from '../sim/sim';
 import { MODE_COLOR, type Mode } from '../sim/network';
 import { buildCity, City, S } from './city';
 import { Terrain, WATER_Y } from './terrain';
+import { buildVehicle } from './vehicles';
 
 const BOATS = 7;
 
@@ -48,7 +49,10 @@ export class View {
   private stations: THREE.InstancedMesh;
   private rings: THREE.InstancedMesh;
   private bodies = new Map<Mode, THREE.InstancedMesh>();
+  private glass = new Map<Mode, THREE.InstancedMesh>();
+  private darks = new Map<Mode, THREE.InstancedMesh>();
   private roofs = new Map<Mode, THREE.InstancedMesh>();
+  private glassMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x000000 });
   private bodyIds = new Map<Mode, number[]>();
   private halos: THREE.InstancedMesh;
   private haloN = 0;
@@ -62,6 +66,8 @@ export class View {
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3(0, 1, 0);
   private white = new THREE.Color(1, 1, 1);
+  private sunDir = new THREE.Vector3(-400, 800, 300);
+  private lineDim = 1;
   private time = 0;
   private ter!: Terrain;
   private boats!: THREE.InstancedMesh;
@@ -69,6 +75,8 @@ export class View {
   constructor(private canvas: HTMLCanvasElement, private sim: Sim) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.camera = new THREE.PerspectiveCamera(45, 1, 5, 8000);
     this.camera.position.set(40, 430, 420);
     this.controls = new OrbitControls(this.camera, canvas);
@@ -81,7 +89,13 @@ export class View {
     this.controls.maxPolarAngle = 1.25;
     this.scene.fog = new THREE.Fog(0xbfd7e6, 2000, 5000);
     this.sun.position.set(-400, 800, 300);
-    this.scene.add(this.sun, this.hemi);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const sc = this.sun.shadow.camera;
+    sc.left = sc.bottom = -320; sc.right = sc.top = 320; sc.near = 50; sc.far = 2500;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.6;
+    this.scene.add(this.sun, this.sun.target, this.hemi);
 
     this.city = buildCity(sim);
     this.ter = this.city.terrain;
@@ -100,13 +114,18 @@ export class View {
       new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), MAXV * 2);
     this.halos.count = 0;
     this.scene.add(this.halos);
+    const darkMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     for (const m of MODES) {
-      const d = VEH[m];
-      const body = new THREE.InstancedMesh(vehicleGeo(m, d), new THREE.MeshLambertMaterial({ flatShading: true }), MAXV);
-      const roof = new THREE.InstancedMesh(new THREE.BoxGeometry(d.len * 0.9, 0.35, d.w * 0.92).translate(0, d.h + 0.18, 0), new THREE.MeshBasicMaterial(), MAXV);
-      body.count = roof.count = 0;
-      this.bodies.set(m, body); this.roofs.set(m, roof); this.bodyIds.set(m, []);
-      this.scene.add(body, roof);
+      const vm = buildVehicle(m);
+      const body = new THREE.InstancedMesh(vm.body, new THREE.MeshLambertMaterial({ flatShading: true }), MAXV);
+      const glass = new THREE.InstancedMesh(vm.glass, this.glassMat, MAXV);
+      const dark = new THREE.InstancedMesh(vm.dark, darkMat, MAXV);
+      // telítettség-jelző csík a tetőn
+      const roof = new THREE.InstancedMesh(new THREE.BoxGeometry(vm.roof.len, 0.14, vm.roof.w * 0.45).translate(0, vm.roof.y + 0.07, 0), new THREE.MeshBasicMaterial(), MAXV);
+      body.count = glass.count = dark.count = roof.count = 0;
+      body.castShadow = true;
+      this.bodies.set(m, body); this.glass.set(m, glass); this.darks.set(m, dark); this.roofs.set(m, roof); this.bodyIds.set(m, []);
+      this.scene.add(body, glass, dark, roof);
     }
     this.units = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 1.4, 1.4).translate(0, 1.4, 0), new THREE.MeshLambertMaterial(), 32);
     this.beacons = new THREE.InstancedMesh(new THREE.BoxGeometry(0.7, 0.5, 0.9).translate(0, 2.4, 0), new THREE.MeshBasicMaterial(), 32);
@@ -187,11 +206,11 @@ export class View {
     const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);
-    const targets: THREE.Object3D[] = [this.stations, this.rings, ...this.bodies.values(), ...this.roofs.values()];
+    const targets: THREE.Object3D[] = [this.stations, this.rings, ...this.bodies.values(), ...this.glass.values(), ...this.darks.values(), ...this.roofs.values()];
     const hit = ray.intersectObjects(targets, false)[0];
     if (hit && hit.instanceId !== undefined) {
       if (hit.object === this.stations || hit.object === this.rings) return { kind: 'station', idx: hit.instanceId };
-      for (const [m, mesh] of [...this.bodies, ...this.roofs]) {
+      for (const [m, mesh] of [...this.bodies, ...this.glass, ...this.darks, ...this.roofs]) {
         if (mesh === hit.object) return { kind: 'vehicle', id: this.bodyIds.get(m)![hit.instanceId] };
       }
     }
@@ -228,6 +247,10 @@ export class View {
       if (this.fly.t >= 1) this.fly = null;
     }
     this.controls.update();
+    // az árnyékkamera a nézett terület fölött jár
+    const tg = this.controls.target;
+    this.sun.target.position.copy(tg);
+    this.sun.position.copy(tg).add(this.sunDir);
 
     this.dayNight();
 
@@ -244,6 +267,7 @@ export class View {
         else if (this.heatMode) c = heat(segHeat(l.segHeat[s]), this.tmpC).lerp(lm.base, 0.18);
         else c = this.tmpC.copy(lm.base);
         if (lm.line === this.highlight) c.lerp(this.white, 0.25 + 0.35 * blink);
+        c.multiplyScalar(this.lineDim);
         for (let i = a; i < b; i++) col.setXYZ(i, c.r, c.g, c.b);
       });
       col.needsUpdate = true;
@@ -272,9 +296,11 @@ export class View {
     this.halos.instanceMatrix.needsUpdate = true;
     if (this.halos.instanceColor) this.halos.instanceColor.needsUpdate = true;
     for (const [m, n] of counts) {
-      const b = this.bodies.get(m)!, r = this.roofs.get(m)!;
-      b.count = r.count = n;
-      for (const x of [b, r]) { x.instanceMatrix.needsUpdate = true; if (x.instanceColor) x.instanceColor.needsUpdate = true; }
+      for (const x of [this.bodies.get(m)!, this.glass.get(m)!, this.darks.get(m)!, this.roofs.get(m)!]) {
+        x.count = n;
+        x.instanceMatrix.needsUpdate = true;
+        if (x.instanceColor) x.instanceColor.needsUpdate = true;
+      }
     }
 
     // szerelők / rendőrök
@@ -340,6 +366,8 @@ export class View {
     const body = this.bodies.get(m)!, roof = this.roofs.get(m)!;
     body.setMatrixAt(i, this.tmpM);
     roof.setMatrixAt(i, this.tmpM);
+    this.glass.get(m)!.setMatrixAt(i, this.tmpM);
+    this.darks.get(m)!.setMatrixAt(i, this.tmpM);
     body.setColorAt(i, this.tmpC.set(MODE_COLOR[m]));
     const load = v.total / sim.capOf(v);
     if (v.broken) roof.setColorAt(i, this.tmpC.setRGB(blink, 0, 0));
@@ -367,14 +395,22 @@ export class View {
     this.sun.intensity = 0.25 + 1.5 * d;
     this.sun.color.setHSL(0.1, 0.5, 0.55 + 0.4 * d);
     const ang = ((h - 6) / 12) * Math.PI;
-    this.sun.position.set(Math.cos(ang) * -700, 200 + Math.max(0, Math.sin(ang)) * 700, 300);
+    this.sunDir.set(Math.cos(ang) * -700, 250 + Math.max(0, Math.sin(ang)) * 650, 300);
     this.hemi.intensity = 0.35 + 0.85 * d;
     const sky = new THREE.Color().setHSL(0.6, 0.45, 0.12 + 0.68 * d);
     if (snow) sky.lerp(new THREE.Color(0xdfe6ee), 0.5);
     this.renderer.setClearColor(sky);
     (this.scene.fog as THREE.Fog).color.copy(sky);
     this.city.groundMat.emissive.setHex(snow ? 0x8a8f96 : 0x000000);
-    this.city.buildingMat.emissive.setRGB(0.32 * (1 - d), 0.24 * (1 - d), 0.08 * (1 - d));
+    // éjszaka: világító ablakok, díszkivilágítás, lámpák, járművek ablakai
+    const n = Math.max(0, Math.min(1, (0.75 - d) / 0.55));
+    this.city.night.value = n;
+    this.city.buildingMat.emissive.setRGB(0.05 * n, 0.04 * n, 0.03 * n);
+    this.city.landmarkMat.emissive.setRGB(0.26 * n, 0.2 * n, 0.1 * n);
+    this.lineDim = 1 - 0.45 * n;
+    this.city.bulbMat.color.setRGB(0.6 + 0.4 * n, 0.55 + 0.4 * n, 0.4 + 0.35 * n);
+    this.city.glowMat.color.setRGB(0.32 * n, 0.24 * n, 0.11 * n);
+    this.glassMat.emissive.setRGB(0.55 * n, 0.45 * n, 0.25 * n);
   }
 }
 
@@ -391,19 +427,6 @@ function boatGeo() {
   for (const [g, hex] of parts) { c.setHex(hex); const n = g.toNonIndexed().getAttribute('position').count; for (let i = 0; i < n; i++) col.push(c.r, c.g, c.b); }
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return out;
-}
-
-function vehicleGeo(m: Mode, d: { len: number; w: number; h: number }) {
-  const g = new THREE.BoxGeometry(d.len, d.h, d.w).translate(0, d.h / 2, 0);
-  if (m === 'metro' || m === 'rail') { // lekerekített orr: kúp a menetirányban
-    const nose = new THREE.CylinderGeometry(0.01, d.w / 2, 1.2, 4).rotateZ(-Math.PI / 2).translate(d.len / 2 + 0.5, d.h / 2, 0);
-    return mergeSimple([g, nose]);
-  }
-  if (m === 'trolley') { // két áramszedő rúd
-    const poles = [-0.45, 0.45].map((z) => new THREE.BoxGeometry(4, 0.12, 0.12).rotateZ(0.35).translate(-0.6, d.h + 0.9, z));
-    return mergeSimple([g, ...poles]);
-  }
-  return g;
 }
 
 /** Minimális geometria-összefűzés (nem-indexelt). */

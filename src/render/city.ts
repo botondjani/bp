@@ -14,6 +14,10 @@ const flat = (color: number | string, extra: THREE.MeshLambertMaterialParameters
 
 export interface City {
   group: THREE.Group;
+  landmarkMat: THREE.MeshLambertMaterial;
+  bulbMat: THREE.MeshBasicMaterial;
+  glowMat: THREE.MeshBasicMaterial;
+  night: { value: number };            // 0 nappal … 1 éjjel (az ablak-shader is ezt olvassa)
   terrain: Terrain;
   bridges: Map<string, THREE.Mesh[]>;
   ground: THREE.Mesh[];
@@ -69,6 +73,7 @@ export function buildCity(sim: Sim): City {
     return m;
   };
   const ground = [strip(-1, budaD), strip(1, pestD)];
+  for (const m of ground) m.receiveShadow = true;
 
   // ---- Duna: vízfelszín + kőből rakott rakpartfalak mindkét oldalon
   const wpos: number[] = [], widx: number[] = [], qpos: number[] = [], qidx: number[] = [];
@@ -124,8 +129,23 @@ export function buildCity(sim: Sim): City {
 
   // ---- ikonikus épületek és hidak
   const lm = buildLandmarks(net, ter);
-  g.add(lm.mesh);
+  const landmarkMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const lmMesh = new THREE.Mesh(lm.kit.geometry(), landmarkMat);
+  lmMesh.castShadow = lmMesh.receiveShadow = true;
+  g.add(lmMesh);
   for (const parts of lm.decks.values()) for (const p of parts) g.add(p);
+
+  // díszkivilágítás: a tájékozódási pontok fényei + rakparti lámpasor mindkét parton
+  const lights = [...lm.kit.lights];
+  for (let z = -4.6; z <= 4.2; z += 0.11) {
+    lights.push(new THREE.Vector3((bankW(z) - 0.012) * S, 1.6, z * S), new THREE.Vector3((bankE(z) + 0.012) * S, 1.6, z * S));
+  }
+  const bulbMat = new THREE.MeshBasicMaterial({ color: 0x9a8a60 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.22, 6, 4), bulbMat, lights.length);
+  const glows = new THREE.InstancedMesh(new THREE.SphereGeometry(0.65, 8, 6), glowMat, lights.length);
+  lights.forEach((p, i) => { const m = new THREE.Matrix4().makeTranslation(p.x, p.y, p.z); bulbs.setMatrixAt(i, m); glows.setMatrixAt(i, m); });
+  g.add(bulbs, glows);
 
   // ---- épületek és fák
   const segs: [Vec2, Vec2][] = [];
@@ -190,15 +210,18 @@ export function buildCity(sim: Sim): City {
     cols.push(new THREE.Color([0xefe6d3, 0xe4d6bd, 0xf3efe6][Math.floor(bRnd() * 3)]));
   }
 
-  const buildingMat = flat(0xffffff, { emissive: new THREE.Color(0x000000) });
+  const night = { value: 0 };
+  const buildingMat = windowMaterial(night);
   const bm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), buildingMat, mats.length);
   mats.forEach((m, i) => { bm.setMatrixAt(i, m); bm.setColorAt(i, cols[i]); });
+  bm.castShadow = bm.receiveShadow = true;
   g.add(bm);
   // sátortetők az épületek többségén
   const roofGeo = new THREE.ConeGeometry(0.72, 1, 4, 1).rotateY(Math.PI / 4).translate(0, 0.5, 0);
   const roofs = new THREE.InstancedMesh(roofGeo, flat(0xffffff), roofMats.length);
   const roofPal = [0x9b5a46, 0x7d6a5a, 0x8a4c3c, 0x6d7070, 0xa0664a];
   roofMats.forEach((m, i) => { roofs.setMatrixAt(i, m); roofs.setColorAt(i, new THREE.Color(roofPal[i % roofPal.length])); });
+  roofs.castShadow = roofs.receiveShadow = true;
   g.add(roofs);
 
   const treeMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(1.6, 4.5, 5).translate(0, 2.6, 0), flat(0xffffff), trees.length);
@@ -208,6 +231,7 @@ export function buildCity(sim: Sim): City {
     treeMesh.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x * S, y - 0.2, z * S), new THREE.Quaternion(), new THREE.Vector3(k, k, k)));
     treeMesh.setColorAt(i, tc[i % 3]);
   });
+  treeMesh.castShadow = true;
   g.add(treeMesh);
 
   // városhatár: szaggatott sáv + „kapuk” a bevezető vonalakon
@@ -236,7 +260,50 @@ export function buildCity(sim: Sim): City {
   });
   g.add(bk.mesh());
 
-  return { group: g, terrain: ter, bridges: lm.decks, ground, groundMat, buildingMat, water };
+  return { group: g, terrain: ter, bridges: lm.decks, ground, groundMat, buildingMat, water, landmarkMat, bulbMat, glowMat, night };
+}
+
+/**
+ * Bérház-anyag eljárásos ablakokkal: a függőleges falakon a világkoordinátából számolt ablakrács,
+ * éjjel az ablakok egy része (cellánként véletlenszerűen) meleg fénnyel világít.
+ */
+function windowMaterial(night: { value: number }) {
+  const m = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uNight = night;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWN;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        vec4 wp = vec4(transformed, 1.0);
+        vec3 wn = objectNormal;
+        #ifdef USE_INSTANCING
+          wp = instanceMatrix * wp;
+          wn = mat3(instanceMatrix) * wn;
+        #endif
+        vWPos = (modelMatrix * wp).xyz;
+        vWN = normalize(mat3(modelMatrix) * wn);`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vWPos;
+        varying vec3 vWN;
+        uniform float uNight;
+        float winMask;
+        float winLit;
+        float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        winMask = 0.0; winLit = 0.0;
+        if (abs(vWN.y) < 0.4) {
+          vec2 t = normalize(vec2(-vWN.z, vWN.x));
+          vec2 cell = vec2(dot(vWPos.xz, t) / 1.15, vWPos.y / 1.05);
+          vec2 f = fract(cell);
+          winMask = step(0.22, f.x) * step(f.x, 0.78) * step(0.28, f.y) * step(f.y, 0.82);
+          winLit = step(0.62, hash21(floor(cell) + floor(vWPos.xz / 9.0)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.22, 0.25, 0.3), winMask * 0.7);
+        }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += vec3(1.0, 0.72, 0.38) * winMask * winLit * uNight * 0.9;`);
+  };
+  return m;
 }
 
 function inPoly(x: number, z: number, p: Vec2[]) {

@@ -168,12 +168,13 @@ describe('balansz: lassú kezdés, egyre nehezebb, eszközökkel tovább bírhat
   it('egyre nehezebb: az 5. órában legalább kétszer annyi esemény, mint az elsőben', () => {
     expect(median(none.map((r) => r.h4))).toBeGreaterThanOrEqual(2 * median(none.map((r) => r.h0)));
   });
-  it('beavatkozás nélkül kb. 4–7 perc (240–420 játékperc 1×-en) alatt vége', () => {
+  it('beavatkozás nélkül kb. 4–8 perc (240–480 játékperc 1×-en) alatt vége', () => {
     expect(median(none.map((r) => r.t))).toBeGreaterThan(240);
-    expect(median(none.map((r) => r.t))).toBeLessThan(420);
+    expect(median(none.map((r) => r.t))).toBeLessThan(480);
   });
   it('a bot-stratégia érezhetően tovább húzza', () => {
-    expect(median(botNoEco.map((r) => r.t))).toBeGreaterThan(median(none.map((r) => r.t)) * 1.5);
+    // nyugodt kezdés mellett a beavatkozás nélküli játék is hosszabb, ezért 1,35× a küszöb
+    expect(median(botNoEco.map((r) => r.t))).toBeGreaterThan(median(none.map((r) => r.t)) * 1.35);
   });
   it('a pontok okos elköltése (beszerzés, bérlés, fejlesztés) még tovább húzza', () => {
     expect(median(bot.map((r) => r.t))).toBeGreaterThan(median(botNoEco.map((r) => r.t)) * 1.1);

@@ -19,7 +19,6 @@ export function heat(t: number, out = new THREE.Color()) {
   return t < 0.5 ? out.copy(GREEN).lerp(YELLOW, t * 2) : out.copy(YELLOW).lerp(RED, (t - 0.5) * 2);
 }
 export const vehHeat = (r: number) => (r - 0.3) / 0.7;
-export const stHeat = (c: number) => c / 1.0;
 export const segHeat = (h: number) => (h - 0.15) / 0.8;
 
 const MAXV = 600;
@@ -68,6 +67,7 @@ export class View {
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3(0, 1, 0);
   private white = new THREE.Color(1, 1, 1);
+  private calm = new THREE.Color(0.62, 0.64, 0.66);
   private sunDir = new THREE.Vector3(-400, 800, 300);
   private lineDim = 1;
   private time = 0;
@@ -268,7 +268,11 @@ export class View {
       lm.segRanges.forEach(([a, b], s) => {
         let c: THREE.Color;
         if (l.blockCount[s] > 0) c = this.tmpC.setRGB(0.15 + 0.6 * blink, 0.05, 0.05);
-        else if (this.heatMode) c = heat(segHeat(l.segHeat[s]), this.tmpC).lerp(lm.base, 0.18);
+        else if (this.heatMode) {
+          // nyugodt szakasz: halvány vonalszín; csak a terhelt (sárga→piros) szakasz színes
+          const hv = l.segHeat[s];
+          c = hv > 0.55 ? heat(0.5 + 0.5 * Math.min(1, (hv - 0.55) / 0.4), this.tmpC) : this.tmpC.copy(lm.base).lerp(this.calm, 0.55);
+        }
         else c = this.tmpC.copy(lm.base);
         if (lm.line === this.highlight) c.lerp(this.white, 0.25 + 0.35 * blink);
         c.multiplyScalar(this.lineDim);
@@ -279,11 +283,11 @@ export class View {
 
     // megállók
     sim.net.stations.forEach((s, i) => {
-      const c = sim.waitTotal[i] / sim.stationCap[i];
-      const h = 3 + 7 * Math.min(1.5, c), gy = this.ter.groundY(s.x, s.z);
+      const c = sim.waitTotal[i] / sim.capAt(i);
+      const h = 3 + 7 * Math.min(1.5, Math.max(0, c - 0.3)), gy = this.ter.groundY(s.x, s.z);
       this.tmpM.compose(new THREE.Vector3(s.x * S, gy + h / 2, s.z * S), this.q.identity(), new THREE.Vector3(1.1, h, 1.1));
       this.stations.setMatrixAt(i, this.tmpM);
-      heat(stHeat(c), this.tmpC);
+      if (c < 0.5) this.tmpC.copy(this.calm); else heat(0.5 + 0.5 * Math.min(1, (c - 0.5) / 0.6), this.tmpC);
       this.stations.setColorAt(i, this.tmpC);
       this.tmpM.makeTranslation(s.x * S, gy + 1.6, s.z * S);
       this.rings.setMatrixAt(i, this.tmpM);
@@ -377,7 +381,7 @@ export class View {
     if (v.broken) roof.setColorAt(i, this.tmpC.setRGB(blink, 0, 0));
     else roof.setColorAt(i, heat(vehHeat(load), this.tmpC));
     // glória: a telítettség színével pulzál, telebb járműnél erősebben és gyorsabban
-    if (this.haloN < MAXV * 2) {
+    if (this.haloN < MAXV * 2 && (load > 0.6 || v.broken)) {
       const d = VEH[m], f = Math.max(0, Math.min(1, vehHeat(load)));
       const pulse = 0.5 + 0.5 * Math.sin(this.time * (2 + 5 * f) + v.id * 1.7);
       const s = 1 + 0.25 * pulse * (0.4 + f);
@@ -394,7 +398,7 @@ export class View {
   private dayNight() {
     const h = this.sim.hourOfDay();
     // 1 délben, 0 éjjel; lágy átmenet hajnalban/alkonyatkor
-    const d = Math.max(0, Math.min(1, (Math.cos(((h - 13) / 24) * Math.PI * 2) + 0.35) / 1.0));
+    const d = Math.max(0, Math.min(1, Math.cos(((h - 13) / 24) * Math.PI * 2) + 0.75));
     const snow = this.sim.speedMul.surface < 1;
     this.sun.intensity = 0.25 + 1.5 * d;
     this.sun.color.setHSL(0.1, 0.5, 0.55 + 0.4 * d);

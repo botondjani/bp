@@ -18,6 +18,7 @@
   <div id="info" class="hidden"></div>
   <div id="draftbar" class="hidden"></div>
   <div id="shop" class="hidden"></div>
+  <div id="focus" class="hidden"></div>
   <div id="toast"></div>
   <div id="ticker"><span class="tag">BKV INFO</span><div class="track"><span id="tickerText"></span></div></div>
   <div id="modal" class="hidden"></div>
@@ -26,14 +27,12 @@
       <h1>Budapest Káosz</h1>
       <p class="lead">Te vagy az éjjel-nappali diszpécser. A város magától működik – amíg nem. Tartsd kordában az utasok idegességét!</p>
       <ul>
-        <li><b>Kamera:</b> bal gomb húzás = pásztázás, görgő = zoom, jobb gomb = forgatás. <b>Telefonon:</b> egy ujj = mozgatás, két ujj = nagyítás és forgatás, koppintás = kijelölés, ⚠️ gomb = események.</li>
-        <li><b>Járművek:</b> <span class="lg" style="background:#8e44ad"></span>metró <span class="lg" style="background:#ffd200"></span>villamos <span class="lg" style="background:#e2231a"></span>troli <span class="lg" style="background:#1e6fd9"></span>busz <span class="lg" style="background:#ff8c1a"></span>Volánbusz <span class="lg" style="background:#55626f"></span>vonat <span class="lg" style="background:#00b3b3"></span>pótlóbusz</li>
-        <li><b>Telítettség:</b> a járművek alatti pulzáló folt, a megálló oszlopa és a vonal színe zöld → sárga → narancs → piros.</li>
-        <li><b>Kattints bármire:</b> megállóra, pályaudvarra, vonalra, járműre, hídra – mindegyiknek saját akciói vannak.</li>
-        <li><b>Események</b> (jobb oldalt): mindegyikre van megoldás – szerelő 🔧, rendőr 🚓, túlóra 🧑‍✈️, pótlóbusz 🚌, tartalék ➕, bemondás 📢.</li>
-        <li><b>Elővárosi forgalom:</b> a vonatok és Volánbuszok a városhatártól (piros szaggatott vonal) a pályaudvarokig járnak – reggel befelé, délután kifelé áramlanak az ingázók.</li>
-        <li><b>Pontok 💰:</b> az elszállított utasok után jönnek. A 🛒 Beszerzésben előre vehetsz pótlóbuszt, szerelőt, rendőrt, sofőrt, tartalékot; ha baj van és nincs elég, sürgősen bérelhetsz. Megállót bővíteni, vonalat fejleszteni rájuk kattintva lehet.</li>
-        <li><b>Sebesség:</b> + / − (0,25×–8×), Space szünet. Az eleje nyugis, utána egyre több a baj.</li>
+        <li><b>Nyugi:</b> ha baj van, a játék megáll, és megmutatja, mit tehetsz – a ★ a javasolt lépés. (A ⏸❗ gombbal kikapcsolható.)</li>
+        <li><b>Színek:</b> a halvány vonal és megálló rendben van. Csak a <b style="color:#ffdc00">sárga</b> és a <b style="color:#ff6b5b">piros</b> jelent bajt.</li>
+        <li><b>Kattints vagy koppints</b> megállóra, vonalra, járműre, hídra – mindegyiknek saját akciói vannak.</li>
+        <li><b>💰 Pontokból</b> a 🛒 Boltban előre vehetsz pótlóbuszt, szerelőt, rendőrt; megállót és vonalat rájuk kattintva fejleszthetsz.</li>
+        <li><b>Kamera:</b> bal gomb húzás = mozgatás, görgő = zoom, jobb gomb = forgatás. Telefonon: egy ujj = mozgatás, két ujj = nagyítás/forgatás.</li>
+        <li><b>Járművek:</b> <span class="lg" style="background:#8e44ad"></span>metró <span class="lg" style="background:#ffd200"></span>villamos <span class="lg" style="background:#e2231a"></span>troli <span class="lg" style="background:#1e6fd9"></span>busz <span class="lg" style="background:#ff8c1a"></span>Volánbusz <span class="lg" style="background:#7d8b99"></span>vonat <span class="lg" style="background:#00b3b3"></span>pótlóbusz</li>
       </ul>
       <p class="sub">Ha a városi idegesség eléri a 100%-ot, lemondásra szólítanak fel. <span id="bestStart"></span></p>
       <button id="startBtn">Műszak kezdése</button>

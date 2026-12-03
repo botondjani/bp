@@ -135,6 +135,7 @@ button.rent:hover:not(:disabled) { background: #74351f; }
   #clock, #money { font-size: 13px; }
   .sub, .scorebox { display: none; }
   .res { order: 5; flex: 1 1 100%; overflow-x: auto; font-size: 11px; gap: 6px; }
+  .btns { flex-wrap: wrap; }
   .btns button { padding: 6px 8px; min-height: 34px; }
   .speed { min-width: 34px; font-size: 13px; }
   #side { display: none; top: auto; bottom: 34px; left: 4px; right: 4px; width: auto; max-height: 55vh; z-index: 3; }
@@ -167,4 +168,23 @@ button.rent:hover:not(:disabled) { background: #74351f; }
   #side { left: auto; width: 48vw; max-height: calc(100vh - 140px); }
   body.side-open #sideToggle, body.info-open:not(.side-open) #sideToggle { bottom: 40px; }
   body.side-open #sideToggle { right: calc(48vw + 14px); }
+}
+
+/* esemény-fókusz kártya */
+#focus { position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%); width: min(520px, 94vw); max-height: 62vh; overflow-y: auto; z-index: 6;
+  background: rgba(16, 26, 38, .97); border: 2px solid #ffb000; border-radius: 12px; padding: 12px 14px; box-shadow: 0 8px 30px rgba(0,0,0,.5); animation: pop .25s ease-out; }
+#focus .ft { font-size: 17px; font-weight: 800; color: #ffd200; }
+#focus .fp { font-size: 12px; opacity: .8; margin: 3px 0 6px; }
+#focus .fx { font-size: 13px; font-style: italic; opacity: .9; }
+.fopt { display: flex; gap: 8px; align-items: center; margin: 5px 0; }
+.fopt button { flex: 0 0 auto; min-width: 180px; text-align: left; }
+.fopt > span:last-child { font-size: 11px; opacity: .7; }
+.fbtm { display: flex; gap: 8px; margin-top: 10px; }
+.fbtm .go { background: #ffd200; color: #111; border: 0; font-weight: 700; }
+button.primary { background: #ffb000; color: #1a1a1a; border-color: #ffb000; font-weight: 700; }
+button.primary:hover:not(:disabled) { background: #ffc233; }
+@media (max-width: 900px), (max-height: 500px) {
+  #focus { bottom: 34px; max-height: 70vh; padding: 10px; }
+  .fopt { flex-wrap: wrap; }
+  .fopt button { min-height: 38px; }
 }

@@ -35,6 +35,9 @@ export class UI {
   draft: number[] | null = null;
   draftBuses = 3;
   shopOpen = false;
+  /** Új eseménynél megáll a játék és megmutatja a lehetőségeket. */
+  autoPause = localStorage.getItem('budapestKaosz.autoPause') !== '0';
+  private focusId: number | null = null;
   private sideSig = '';
   private labels: HTMLDivElement[] = [];
   private pins = new Map<number, HTMLDivElement>();
@@ -58,6 +61,7 @@ export class UI {
     $('draftbar').addEventListener('pointerdown', (e) => this.onAction(e));
     $('pins').addEventListener('pointerdown', (e) => this.onAction(e));
     $('shop').addEventListener('pointerdown', (e) => this.onAction(e));
+    $('focus').addEventListener('pointerdown', (e) => this.onAction(e));
     // kis képernyőn az eseménylista egy gomb mögé kerül
     $('sideToggle').addEventListener('click', () => {
       document.body.classList.toggle('side-open');
@@ -77,6 +81,7 @@ export class UI {
       <div class="hudbox res" id="res"></div>
       <div class="hudbox btns">
         <button data-k="pause" title="Szünet (Space)">⏸</button>
+        <button data-k="autopause" id="apBtn" title="Szünet új eseménynél: a játék megáll és megmutatja, mit tehetsz">⏸❗</button>
         <button data-k="slower" title="Lassítás (−)">−</button><span id="speedTxt" class="speed">1×</span><button data-k="faster" title="Gyorsítás (+)">+</button>
         <button data-k="view" title="Nézet váltása: terhelés / vonalszín (H)" id="viewBtn">🎨</button>
         <button data-k="shop" title="Beszerzés és bérlés (B)" id="shopBtn">🛒 Bolt</button>
@@ -105,6 +110,11 @@ export class UI {
     if (/^s\d$/.test(k)) { this.ctl.speed = SPEEDS[+k.slice(1)]; this.ctl.paused = false; }
     if (k === 'view') this.view.heatMode = !this.view.heatMode;
     if (k === 'mute') setMuted(!muted);
+    if (k === 'autopause') {
+      this.autoPause = !this.autoPause;
+      localStorage.setItem('budapestKaosz.autoPause', this.autoPause ? '1' : '0');
+      this.toastOk(this.autoPause ? 'Új eseménynél megáll a játék.' : 'Új eseménynél nem áll meg a játék.');
+    }
     if (k === 'draft') this.draft = this.draft ? null : [];
     if (k === 'cancel') { this.draft = null; this.selected = null; this.shopOpen = false; }
     if (k === 'shop') this.shopOpen = !this.shopOpen;
@@ -139,9 +149,12 @@ export class UI {
       case 'respond': {
         const k = el.dataset.r as ResponseKind;
         err = sim.respond(id, k);
-        if (!err) { if (k === 'announce') sfx.chime(); else this.say(RESPOND_SAY[k]); }
+        if (!err) { if (k === 'announce') sfx.chime(); else this.say(RESPOND_SAY[k]); this.toastOk('Intézkedés elindítva.'); }
+        if (!err && this.focusId === id) this.closeFocus();
         break;
       }
+      case 'focusGo': this.closeFocus(); break;
+      case 'focusOff': this.closeFocus(); this.hotkey('autopause'); break;
       case 'disband': sim.disbandReplacement(id); this.say('A pótlóbuszok visszatérnek a garázsba. Vagy a büfébe.'); break;
       case 'announce': err = sim.announce(id); if (!err) sfx.chime(); break;
       case 'announceLine': err = sim.announceLine(id); if (!err) sfx.chime(); break;
@@ -157,7 +170,7 @@ export class UI {
       case 'closeShop': this.hotkey('shop'); break;
       case 'buy': err = sim.buy(el.dataset.k as E.ShopKind, el.dataset.m as never); if (!err) { sfx.resolved(); this.toastOk('Megrendelve.'); } break;
       case 'rent': err = sim.rent(el.dataset.k as E.RentKind, el.dataset.id ? id : undefined); if (!err) sfx.resolved(); break;
-      case 'rentResp': err = sim.rentAndRespond(id, el.dataset.r as ResponseKind); if (!err) sfx.resolved(); break;
+      case 'rentResp': err = sim.rentAndRespond(id, el.dataset.r as ResponseKind); if (!err) { sfx.resolved(); if (this.focusId === id) this.closeFocus(); } break;
       case 'upStation': err = sim.upgradeStation(id); if (!err) this.toastOk('Bővítés megrendelve.'); break;
       case 'upLine': err = sim.upgradeLine(id, el.dataset.u as E.LineUpgrade); if (!err) this.toastOk('Fejlesztés megrendelve.'); break;
       case 'draftGo': {
@@ -196,7 +209,8 @@ export class UI {
         sfx.alert();
         const a = this.sim.anomalies.find((x) => x.id === e.anomaly)!;
         this.say(`${a.title.toUpperCase()}: ${e.text}`);
-        this.popCard(a);
+        if (this.autoPause && this.focusId === null) this.openFocus(a);
+        else if (!this.autoPause) this.popCard(a);
         if (!document.body.classList.contains('side-open')) $('sideToggle').classList.add('alert');
       } else if (e.kind === 'resolved') { sfx.resolved(); this.say(e.text); }
       else if (e.kind === 'info') this.say(e.text);
@@ -209,7 +223,35 @@ export class UI {
     card.className = 'popcard';
     card.innerHTML = `<b>${ICON[a.type]} ${esc(a.title)}</b><div>${esc(a.text)}</div>`;
     pin.appendChild(card);
-    setTimeout(() => card.remove(), 7000);
+    setTimeout(() => card.remove(), 4500);
+  }
+
+  /** Esemény-fókusz: a játék megáll, a kártya elmondja, mi történt és mit lehet tenni. */
+  private openFocus(a: Anomaly) {
+    this.focusId = a.id;
+    this.ctl.paused = true;
+    if (a.type !== 'snow') this.view.flyTo(a.x, a.z);
+    this.renderFocus();
+  }
+
+  private closeFocus() {
+    if (this.focusId === null) return;
+    this.focusId = null;
+    $('focus').classList.add('hidden');
+    this.ctl.paused = false;
+  }
+
+  private renderFocus() {
+    const a = this.sim.anomalies.find((x) => x.id === this.focusId);
+    if (!a || !a.active) { this.closeFocus(); return; }
+    const opts = ANOMALY_DEFS[a.type].responses.map((k) => `<div class="fopt">${this.actionButton(a, k)}<span>${RESPONSE_HINT[k]}</span></div>`).join('');
+    $('focus').innerHTML = `<div class="ft">${ICON[a.type]} ${esc(a.title)}</div>
+      <div class="fp">📍 ${esc(a.place)} · <i>${ANOMALY_DEFS[a.type].group}</i> · magától kb. ${Math.ceil(a.end - this.sim.t)} perc múlva múlik el</div>
+      <div class="fx">${esc(a.text)}</div>
+      <div class="sub2">Mit tehetsz?</div>${opts}
+      <div class="fbtm"><button class="go" data-act="focusGo">▶ Folytatás</button>
+      <button data-act="focusOff">Ne álljon meg többet</button></div>`;
+    $('focus').classList.remove('hidden');
   }
 
   private pinFor(a: Anomaly) {
@@ -245,8 +287,8 @@ export class UI {
     if (this.frame % 2 === 0) {
       const far = this.view.camDistance();
       for (let s = 0; s < sim.N; s++) {
-        const c = sim.waitTotal[s] / sim.stationCap[s];
-        const show = c > (compact() ? 0.6 : 0.35) || far < (compact() ? 200 : 380) || (this.selected?.kind === 'station' && this.selected.idx === s);
+        const c = sim.waitTotal[s] / sim.capAt(s);
+        const show = c > (compact() ? 0.9 : 0.8) || far < (compact() ? 180 : 300) || (this.selected?.kind === 'station' && this.selected.idx === s);
         const d = this.labels[s];
         if (!show) { d.style.display = 'none'; continue; }
         const st = sim.net.stations[s];
@@ -259,6 +301,7 @@ export class UI {
       }
     }
     if (this.frame % 8 === 0) { this.updateHud(); this.updateSide(); this.updateInfo(); this.updateDraftBar(); }
+    if (this.focusId !== null && this.frame % 30 === 0) this.renderFocus();
     if (this.shopOpen && this.frame % 30 === 0) this.updateShop();
   }
 
@@ -280,18 +323,18 @@ export class UI {
     $('earn').textContent = `+${(sim.earnRate * 60).toFixed(0)} p/óra${sim.orders.length ? ` · 📦 ${sim.orders.length} úton` : ''}`;
     const cd = Math.max(0, sim.announceReady - sim.t);
     $('res').innerHTML = `
+      <span title="Szabad szerelők / összes">🔧 ${busy('mechanic')}</span>
+      <span title="Szabad rendőrök / összes">🚓 ${busy('police')}</span>
       <span title="Szabad pótlóbuszok">🚌 ${sim.busPool}</span>
-      <span title="Tartalék járművek: metró / villamos / troli / busz / Volán / vonat">🚇${sim.reserves.metro} 🚋${sim.reserves.tram} 🚎${sim.reserves.trolley} 🚍${sim.reserves.bus} 🚐${sim.reserves.volan} 🚆${sim.reserves.rail}</span>
       <span title="Sofőrkeret túlórához">🧑‍✈️ ${sim.drivers}</span>
-      <span title="Szabad szerelők">🔧 ${busy('mechanic')}</span>
-      <span title="Szabad rendőrök">🚓 ${busy('police')}</span>
       <span title="Utastájékoztatás">📢 ${cd > 0 ? Math.ceil(cd) + 'p' : 'kész'}</span>`;
     for (const b of document.querySelectorAll<HTMLButtonElement>('#hud .btns button')) {
       const k = b.dataset.k;
-      b.classList.toggle('on', (k === 'pause' && this.ctl.paused) || (k === 'draft' && !!this.draft) || (k === 'shop' && this.shopOpen));
+      b.classList.toggle('on', (k === 'pause' && this.ctl.paused) || (k === 'draft' && !!this.draft) || (k === 'shop' && this.shopOpen) || (k === 'autopause' && this.autoPause));
     }
-    $('speedTxt').textContent = this.ctl.paused ? 'szünet' : `${String(this.ctl.speed).replace('.', ',')}×`;
-    $('viewBtn').textContent = this.view.heatMode ? '🎨 Terhelés' : '🎨 Vonalszín';
+    const small = compact();
+    $('speedTxt').textContent = this.ctl.paused ? (small ? '–' : 'szünet') : `${String(this.ctl.speed).replace('.', ',')}×`;
+    $('viewBtn').textContent = small ? '🎨' : this.view.heatMode ? '🎨 Terhelés' : '🎨 Vonalszín';
     $('muteBtn').textContent = muted ? '🔇' : '🔊';
   }
 
@@ -359,7 +402,7 @@ export class UI {
 
   private stationPanel(s: number) {
     const sim = this.sim, st = sim.net.stations[s];
-    const c = sim.waitTotal[s] / sim.stationCap[s];
+    const c = sim.waitTotal[s] / sim.capAt(s);
     const lines = sim.lines.filter((l) => l.active && l.stops.includes(s));
     const terminal = lines.some((l) => l.mode === 'rail' || l.mode === 'volan');
     const cd = Math.max(0, sim.announceReady - sim.t);
@@ -424,18 +467,22 @@ export class UI {
 
   /** Az esemény kártyáján és az infópanelen megjelenő válaszgombok – minden eseményre van legalább egy. */
   private anomalyActions(a: Anomaly) {
+    return ANOMALY_DEFS[a.type].responses.map((k) => this.actionButton(a, k)).join('');
+  }
+
+  /** Egy válasz gombja; a javasolt (első elérhető) válasz kiemelve, hiány esetén bérlési lehetőséggel. */
+  private actionButton(a: Anomaly, k: ResponseKind) {
     const sim = this.sim;
     const u = a.unit !== null ? sim.units[a.unit] : null;
-    return ANOMALY_DEFS[a.type].responses.map((k) => {
-      const unitKind = k === 'mechanic' || k === 'police' || k === 'plow';
-      if (unitKind && u) return `<span class="status" data-work="${u.id}">${u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`}</span>`;
-      if (a.used.includes(k)) return `<span class="done">✓ ${RESPONSE_LABEL[k].slice(2).trim()}</span>`;
-      const ok = sim.canRespond(a, k);
-      const btn = `<button data-act="respond" data-id="${a.id}" data-r="${k}" title="${RESPONSE_HINT[k]}" ${ok ? '' : 'disabled'}>${RESPONSE_LABEL[k]}</button>`;
-      const rent = ok ? null : sim.rentFor(a, k);
-      if (!rent || !isFinite(rent.price)) return btn;
-      return btn + `<button class="rent" data-act="rentResp" data-id="${a.id}" data-r="${k}" title="${E.RENT[rent.rent].desc}" ${sim.points >= rent.price ? '' : 'disabled'}>${E.RENT[rent.rent].label} · ${rent.price} p</button>`;
-    }).join('');
+    const unitKind = k === 'mechanic' || k === 'police' || k === 'plow';
+    if (unitKind && u) return `<span class="status" data-work="${u.id}">${u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`}</span>`;
+    if (a.used.includes(k)) return `<span class="done">✓ ${RESPONSE_LABEL[k].slice(2).trim()}</span>`;
+    const ok = sim.canRespond(a, k);
+    const primary = ok && ANOMALY_DEFS[a.type].responses.find((x) => sim.canRespond(a, x)) === k;
+    const btn = `<button class="${primary ? 'primary' : ''}" data-act="respond" data-id="${a.id}" data-r="${k}" title="${RESPONSE_HINT[k]}" ${ok ? '' : 'disabled'}>${primary ? '★ ' : ''}${RESPONSE_LABEL[k]}</button>`;
+    const rent = ok ? null : sim.rentFor(a, k);
+    if (!rent || !isFinite(rent.price)) return btn;
+    return btn + `<button class="rent" data-act="rentResp" data-id="${a.id}" data-r="${k}" title="${E.RENT[rent.rent].desc}" ${sim.points >= rent.price ? '' : 'disabled'}>${E.RENT[rent.rent].label} · ${rent.price} p</button>`;
   }
 
   /** Beszerzés: előre vásárolható készletek (szállítási idővel) és sürgős bérlés (azonnal, ideiglenesen). */

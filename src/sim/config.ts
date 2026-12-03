@@ -29,10 +29,10 @@ export const UNIT_SPEED = 0.5;        // szerelő/rendőr km/perc
 export const ANNOUNCE_COOLDOWN = 10;
 export const BOOST_COOLDOWN = 3;
 
-export const ANOMALY_FIRST = 12;      // az első esemény ennyi perc után
-export const ANOMALY_MEAN0 = 20;      // kezdeti átlagos időköz (lassú kezdés)
+export const ANOMALY_FIRST = 25;      // az első esemény ennyi perc után (nyugodt kezdés)
+export const ANOMALY_MEAN0 = 30;      // kezdeti átlagos időköz
 export const ANOMALY_MEAN_MIN = 4.5;
-export const ANOMALY_ACCEL = 3.4;     // óránként ennyi perccel sűrűsödnek az események
+export const ANOMALY_ACCEL = 4.4;     // óránként ennyi perccel sűrűsödnek az események
 export const GIVE_UP = 0.06;          // elérhetetlen célú várakozók ekkora hányada adja fel percenként
 
 // Elővárosi forgalom (városhatár → pályaudvar): reggel befelé, délután kifelé erősebb

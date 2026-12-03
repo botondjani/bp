@@ -28,13 +28,15 @@ npm run build    # dist/index.html – egyetlen önálló fájl, duplakattintás
 - Kattintható: megálló/pályaudvar/városhatár, vonal, jármű, híd – mindegyik saját akciókkal.
 - 17 eseménytípus járműtípusonként (`src/sim/anomalies.ts`), mindegyikre legalább egy válasz: szerelő, rendőr, hókotrás, túlóra, pótlóbusz, tartalék jármű, bemondás.
 - Gazdaság (`src/sim/economy.ts`): fejlesztési pontok az elszállított utasok után (ideges városban kevesebb). Beszerzés előre, szállítási idővel (pótlóbusz, szerelő, rendőr, sofőr, tartalék járművek, gyorsabb kivonulás, PR, csuklós pótlóbuszok); sürgős bérlés azonnal, 90 percre, ha valamiből hiány van (a hiányzó válasz mellett jelenik meg); megállóbővítés (+50% férőhely/szint); vonalfejlesztés (új jármű, pályafelújítás +15% sebesség, nagyobb járművek +25%).
+- Szünet új eseménynél (alapból be, a ⏸❗ gombbal kikapcsolható): a játék megáll, a kártya elmondja, mi történt és mit lehet tenni; a ★ a javasolt lépés.
+- Nyugodt nézet: a rendben lévő vonalak és megállók halványak, csak a terhelt (sárga/piros) részek színesek; a glória csak telített járműveknél pulzál.
 - Sebesség 0,25×–8×.
 
 ## Mért eredmények (`npm test`, 8 seed)
 - 1 teljes játéknap hiba nélkül lefut; csúcsban az átlagos zsúfoltság > 5× az éjjelinél.
 - Minden eseménytípus előidézhető, minden válasza lefut, feloldás után minden visszaáll.
-- Lassú kezdés: az első órában ~3 enyhe esemény, az idegesség < 10%; az 5. órában már ~12 esemény óránként.
-- Beavatkozás nélkül a medián túlélés ~355 játékperc (≈ 6 perc 1×-en); bot-stratégiával pontköltés nélkül ~600, pontköltéssel (beszerzés, bérlés, fejlesztés) ~730.
+- Lassú kezdés: az első esemény 25 játékperc után, az első órában ~2 enyhe esemény; az 5. órában már ~5–10 óránként, egyre súlyosabbak.
+- Beavatkozás nélkül a medián túlélés ~430 játékperc (≈ 7 perc 1×-en); bot-stratégiával pontköltés nélkül ~620, pontköltéssel (beszerzés, bérlés, fejlesztés) ~1000.
 
 ## Egyszerűsítések
 - A szerelők/rendőrök légvonalban haladnak, a Dunán a legközelebbi nyitott hídon kelnek át (nincs utcahálózat).

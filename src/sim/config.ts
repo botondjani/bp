@@ -30,10 +30,10 @@ export const ANNOUNCE_COOLDOWN = 10;
 export const BOOST_COOLDOWN = 3;
 export const UPGRADE_EVERY = 150;     // percenként fejlesztés
 
-export const ANOMALY_FIRST = 6;       // első anomália kb. ennyi perc múlva
-export const ANOMALY_MEAN0 = 16;      // kezdeti átlagos időköz
-export const ANOMALY_MEAN_MIN = 5;
-export const ANOMALY_ACCEL = 2.5;     // óránként ennyivel csökken az átlagos időköz
+export const ANOMALY_FIRST = 12;      // az első esemény ennyi perc után
+export const ANOMALY_MEAN0 = 20;      // kezdeti átlagos időköz (lassú kezdés)
+export const ANOMALY_MEAN_MIN = 4.5;
+export const ANOMALY_ACCEL = 3.4;     // óránként ennyi perccel sűrűsödnek az események
 export const GIVE_UP = 0.06;          // elérhetetlen célú várakozók ekkora hányada adja fel percenként
 
 // Elővárosi forgalom (városhatár → pályaudvar): reggel befelé, délután kifelé erősebb
@@ -41,3 +41,5 @@ export const EXT_GEN = 1.0;           // városhatári csomópontok utasgenerál
 export const EXT_ATTR = 1.0;          // a kifelé utazók vonzásának szorzója
 export const EXT_SWING = 0.6;         // napszakos kilengés (reggel be, este ki)
 export const CROWD_WORK = 8;         // rendőri tömegirányítás ideje (perc)
+export const SEVERITY_PER_HOUR = 0.3; // óránként ennyivel nő az események súlyossága/hossza
+export const DRIVER_REGEN = 120;      // percenként +1 sofőrkeret

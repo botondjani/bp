@@ -101,3 +101,5 @@ button.on { background: #ffb000; color: #1a1a1a; border-color: #ffb000; }
 table { width: 100%; border-collapse: collapse; }
 td { padding: 3px 6px; border-bottom: 1px solid #23374b; }
 tr.me td { color: #ffd200; font-weight: 700; }
+.done { font-size: 12px; color: #7ddc8a; }
+.card .cp i { opacity: .7; }

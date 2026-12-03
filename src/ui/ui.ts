@@ -2,21 +2,29 @@
 import type { Anomaly, Sim } from '../sim/sim';
 import { modeName } from '../sim/sim';
 import { TICKER_FILLER, UPGRADE_TEXT } from '../sim/texts';
+import { ANOMALY_DEFS, RESPONSE_HINT, RESPONSE_LABEL, type ResponseKind } from '../sim/anomalies';
 import type { Pick, View } from '../render/view';
 import { setMuted, muted, sfx } from './sound';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const pct = (x: number) => `${Math.round(x * 100)}%`;
-const ICON: Record<string, string> = {
-  metro_outage: '🚇', breakdown: '🛠️', bridge_closure: '🌉', tram_accident: '🚨', crowd_surge: '👥', snow: '❄️', driver_shortage: '🧑‍✈️',
-};
+const ICON = Object.fromEntries(Object.entries(ANOMALY_DEFS).map(([k, d]) => [k, d.icon])) as Record<string, string>;
 const REC_KEY = 'budapestKaosz.records';
 export interface Rec { score: number; minutes: number; delivered: number; date: string }
 export const loadRecords = (): Rec[] => { try { return JSON.parse(localStorage.getItem(REC_KEY) ?? '[]'); } catch { return []; } };
 
 export interface Controls { speed: number; paused: boolean }
 export const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
+const RESPOND_SAY: Record<ResponseKind, string> = {
+  mechanic: 'A szerelő elindult. Kérjük, ne dudáljanak rá.',
+  police: 'A rendőrség úton van. Kérjük, maradjanak nyugodtak, vagy legalább csendesek.',
+  plow: 'A hókotrók kivonultak. A hó ellenáll.',
+  overtime: 'Túlóra elrendelve. A sofőrök kávét kapnak.',
+  replacement: 'Pótlóbuszok indulnak. A metróérzést a zsúfoltság biztosítja.',
+  boost: 'Tartalék jármű áll forgalomba. A garázs most üresebb.',
+  announce: '',
+};
 
 export class UI {
   selected: Pick = null;
@@ -111,8 +119,12 @@ export class UI {
     let err: string | null = null;
     switch (act) {
       case 'fly': { const a = sim.anomalies.find((x) => x.id === id); if (a) this.view.flyTo(a.x, a.z); break; }
-      case 'dispatch': err = sim.dispatch(id); if (!err) this.say('Az egység elindult. Kérjük, ne dudáljanak rá.'); break;
-      case 'autorepl': err = this.autoReplacement(id); break;
+      case 'respond': {
+        const k = el.dataset.r as ResponseKind;
+        err = sim.respond(id, k);
+        if (!err) { if (k === 'announce') sfx.chime(); else this.say(RESPOND_SAY[k]); }
+        break;
+      }
       case 'disband': sim.disbandReplacement(id); this.say('A pótlóbuszok visszatérnek a garázsba. Vagy a büfébe.'); break;
       case 'announce': err = sim.announce(id); if (!err) sfx.chime(); break;
       case 'announceLine': err = sim.announceLine(id); if (!err) sfx.chime(); break;
@@ -139,18 +151,6 @@ export class UI {
     sfx.click();
     if (err) this.toast(err);
     this.sideSig = '';
-  }
-
-  /** Metróleálláskor: pótlóbusz a lezárt szakasz megállóin. */
-  private autoReplacement(aid: number): string | null {
-    const a = this.sim.anomalies.find((x) => x.id === aid);
-    if (!a || a.line === undefined) return 'Nincs mit pótolni.';
-    const l = this.sim.lines[a.line];
-    const segs = a.segs.map((s) => s.seg);
-    const r = this.sim.createReplacement(l.stops.slice(Math.min(...segs), Math.max(...segs) + 2), Math.min(3, this.sim.busPool));
-    if (typeof r === 'string') return r;
-    this.say(`Pótlóbusz indul a(z) ${a.place} szakaszon. A metróérzést a zsúfoltság biztosítja.`);
-    return null;
   }
 
   toast(text: string) {
@@ -249,7 +249,8 @@ export class UI {
     const cd = Math.max(0, sim.announceReady - sim.t);
     $('res').innerHTML = `
       <span title="Szabad pótlóbuszok">🚌 ${sim.busPool}</span>
-      <span title="Tartalék metró / villamos / busz">🚇 ${sim.reserves.metro} · 🚋 ${sim.reserves.tram} · 🚍 ${sim.reserves.bus}</span>
+      <span title="Tartalék járművek: metró / villamos / troli / busz / Volán / vonat">🚇${sim.reserves.metro} 🚋${sim.reserves.tram} 🚎${sim.reserves.trolley} 🚍${sim.reserves.bus} 🚐${sim.reserves.volan} 🚆${sim.reserves.rail}</span>
+      <span title="Sofőrkeret túlórához">🧑‍✈️ ${sim.drivers}</span>
       <span title="Szabad szerelők">🔧 ${busy('mechanic')}</span>
       <span title="Szabad rendőrök">🚓 ${busy('police')}</span>
       <span title="Utastájékoztatás">📢 ${cd > 0 ? Math.ceil(cd) + 'p' : 'kész'}</span>`;
@@ -266,7 +267,7 @@ export class UI {
     const sim = this.sim;
     const act = sim.anomalies.filter((a) => a.active);
     const temps = sim.lines.filter((l) => l.temp && l.active);
-    const sig = act.map((a) => `${a.id}:${a.unit}:${Math.ceil(a.end - sim.t)}:${a.unit !== null ? sim.units[a.unit].state : ''}`).join('|') + '#' + temps.map((l) => l.idx).join(',') + sim.busPool;
+    const sig = act.map((a) => `${a.id}:${a.unit}:${Math.ceil(a.end - sim.t)}:${a.unit !== null ? sim.units[a.unit].state : ''}:${a.used.join()}:${ANOMALY_DEFS[a.type].responses.map((k) => +sim.canRespond(a, k)).join('')}`).join('|') + '#' + temps.map((l) => l.idx).join(',') + sim.busPool;
     if (sig === this.sideSig) return;
     this.sideSig = sig;
     const card = (a: Anomaly) => {
@@ -274,7 +275,7 @@ export class UI {
       const action = this.anomalyActions(a);
       return `<div class="card ${a.type}" data-act="fly" data-id="${a.id}">
         <div class="ct">${ICON[a.type]} <b>${esc(a.title)}</b><span class="left">~${left}p</span></div>
-        <div class="cp">${esc(a.place)}</div>
+        <div class="cp">${esc(a.place)} · <i>${ANOMALY_DEFS[a.type].group}</i></div>
         <div class="ca">${action}</div></div>`;
     };
     $('side').innerHTML = `<h3>Aktív események (${act.length})</h3>` +
@@ -368,15 +369,17 @@ export class UI {
       ${closed ? '' : '<div class="hint">Lezárás esetén a vonalak a hídnál visszafordulnak; pótlóbusz a legközelebbi nyitott hídon kel át.</div>'}` + this.related(rel);
   }
 
-  /** Az esemény kártyáján és az infópanelen megjelenő akciógombok. */
+  /** Az esemény kártyáján és az infópanelen megjelenő válaszgombok – minden eseményre van legalább egy. */
   private anomalyActions(a: Anomaly) {
     const sim = this.sim;
     const u = a.unit !== null ? sim.units[a.unit] : null;
-    let action = '';
-    if (a.fixKind && !u) action = `<button data-act="dispatch" data-id="${a.id}">${a.fixKind === 'mechanic' ? '🔧 Szerelő' : '🚓 Rendőr'} kiküldése</button>`;
-    else if (u) action = `<span class="status">${u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`}</span>`;
-    if (a.type === 'metro_outage') action += `<button data-act="autorepl" data-id="${a.id}">🚌 Pótlóbusz</button>`;
-    return action;
+    return ANOMALY_DEFS[a.type].responses.map((k) => {
+      const unitKind = k === 'mechanic' || k === 'police' || k === 'plow';
+      if (unitKind && u) return `<span class="status">${u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`}</span>`;
+      if (a.used.includes(k)) return `<span class="done">✓ ${RESPONSE_LABEL[k].slice(2).trim()}</span>`;
+      const ok = sim.canRespond(a, k);
+      return `<button data-act="respond" data-id="${a.id}" data-r="${k}" title="${RESPONSE_HINT[k]}" ${ok ? '' : 'disabled'}>${RESPONSE_LABEL[k]}</button>`;
+    }).join('');
   }
 
   private updateDraftBar() {

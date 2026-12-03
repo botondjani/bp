@@ -4,6 +4,8 @@ import * as C from './config';
 import { buildGeom, dist, LineGeom, Mode, MODE_COLOR, MODE_NAME, Net, NetworkDef, pointAt, Vec2 } from './network';
 import { RouteLine, Routing } from './routing';
 import { ANNOUNCE_TEXT, ANOMALY_TEXT, UPGRADE_TEXT } from './texts';
+import { ANOMALY_DEFS, ANOMALY_MODES, AnomalyType, ResponseKind } from './anomalies';
+export type { AnomalyType, ResponseKind };
 
 export class Rng {
   constructor(private s: number) {}
@@ -21,18 +23,20 @@ export class Rng {
 export interface Line {
   idx: number; id: string; name: string; mode: Mode; color: string; capacity: number; speed: number;
   stops: number[]; n: number; geom: LineGeom; blockCount: number[]; segHeat: Float64Array;
-  active: boolean; temp: boolean; headway: number;
+  active: boolean; temp: boolean; headway: number; speedMul: number;
 }
 export interface Vehicle {
   id: number; line: number; u: number; prevU: number; k: number; dwell: number; atStop: boolean;
   load: Float64Array; total: number; anger: number; broken: boolean; retire: 0 | 1 | 2;
 }
-export type AnomalyType = 'metro_outage' | 'breakdown' | 'bridge_closure' | 'tram_accident' | 'crowd_surge' | 'snow' | 'driver_shortage';
 export interface Anomaly {
   id: number; type: AnomalyType; title: string; text: string; place: string; x: number; z: number;
-  start: number; end: number; fixKind: 'mechanic' | 'police' | null; fixTime: number; unit: number | null;
+  start: number; end: number; active: boolean;
+  fix: Partial<Record<'mechanic' | 'police', number>>; // kiküldött egység munkaideje (perc)
+  unit: number | null; used: ResponseKind[];
   segs: { line: number; seg: number }[]; bridge?: string; station?: number; surge?: number;
-  vehicle?: number; line?: number; retired?: number; active: boolean;
+  vehicle?: number; line?: number; retired?: number; capStation?: number;
+  speedLine?: number; speedFactor?: number; replLine?: number;
 }
 export interface Unit {
   id: number; kind: 'mechanic' | 'police'; home: Vec2; x: number; z: number; ang: number;
@@ -80,6 +84,11 @@ export class Sim {
   busCapMul = 1;
   speedMul = { surface: 1, metro: 1 };
   closedBridges = new Set<string>();
+  stationCapMul: Float64Array;
+  drivers = 2;                 // sofőrkeret túlórához
+  driversMax = 3;
+  driverRegen = C.DRIVER_REGEN;
+  private nextDriver = C.DRIVER_REGEN;
   pendingUpgrade: string[] | null = null;
   upgradesTaken: string[] = [];
   events: SimEvent[] = [];
@@ -103,6 +112,7 @@ export class Sim {
     this.W = this.net.stations.reduce((a, s) => a + s.w, 0);
     this.destW = new Float64Array(N);
     this.stationCap = new Float64Array(this.net.stations.map((s) => C.STATION_CAP_BASE + C.STATION_CAP_W * s.w));
+    this.stationCapMul = new Float64Array(N).fill(1);
     for (const ld of this.net.def.lines) {
       const stops = ld.stops.map((id) => this.net.st(id));
       const segs = stops.slice(0, -1).map((_, i) => ld.segments?.[String(i)] ?? {});
@@ -137,7 +147,9 @@ export class Sim {
     if (i === l.n - 1) return l.n - 1;
     return dir > 0 ? i : 2 * l.n - 2 - i;
   }
-  private lineSpeed(l: Line) { return l.speed * (l.mode === 'metro' ? this.speedMul.metro : this.speedMul.surface); }
+  private lineSpeed(l: Line) { return l.speed * l.speedMul * (l.mode === 'metro' ? this.speedMul.metro : this.speedMul.surface); }
+  /** Megálló befogadóképessége (mozgólépcső-hiba csökkenti). */
+  capAt(s: number) { return this.stationCap[s] * this.stationCapMul[s]; }
   private cycle(l: Line) { return (2 * l.geom.L) / l.speed + this.m(l) * C.DWELL; }
   segTime(l: Line, seg: number) { return (l.geom.stopD[seg + 1] - l.geom.stopD[seg]) / this.lineSpeed(l); }
   isBlocked(l: Line, seg: number) { return seg < 0 || seg >= l.n - 1 || l.blockCount[seg] > 0; }
@@ -151,9 +163,9 @@ export class Sim {
     return { x: p.x, z: p.z, ang: fwd ? p.ang : p.ang + Math.PI };
   }
 
-  private addLine(o: Omit<Line, 'idx' | 'n' | 'blockCount' | 'segHeat' | 'active'>): Line {
+  private addLine(o: Omit<Line, 'idx' | 'n' | 'blockCount' | 'segHeat' | 'active' | 'speedMul'>): Line {
     const n = o.stops.length;
-    const l: Line = { ...o, idx: this.lines.length, n, blockCount: new Array(n - 1).fill(0), segHeat: new Float64Array(n - 1), active: true };
+    const l: Line = { ...o, idx: this.lines.length, n, blockCount: new Array(n - 1).fill(0), segHeat: new Float64Array(n - 1), active: true, speedMul: 1 };
     this.lines.push(l);
     return l;
   }
@@ -262,7 +274,7 @@ export class Sim {
       const w = this.waiting[s];
       const norm = gen / (ext ? sumInt : sumAll - dw[s]);
       let tot = 0;
-      const c = this.waitTotal[s] / this.stationCap[s];
+      const c = this.waitTotal[s] / this.capAt(s);
       const crowdLeave = c > 1.3 ? 0.03 * (c - 1.3) * dt : 0;
       for (let t = 0; t < N; t++) {
         if (t === s) continue;
@@ -367,7 +379,7 @@ export class Sim {
     const N = this.N, st = this.net.stations;
     let P = 0;
     for (let s = 0; s < N; s++) {
-      const c = this.waitTotal[s] / this.stationCap[s];
+      const c = this.waitTotal[s] / this.capAt(s);
       const target = Math.min(1, Math.max(0, (c - 0.6) / 0.9) + this.stationBump[s]);
       const a = this.stationAnger[s];
       this.stationAnger[s] = a + (target - a) * Math.min(1, (target > a ? C.ANGER_UP : C.ANGER_DOWN) * dt);
@@ -402,64 +414,160 @@ export class Sim {
     this.dirty = true;
   }
 
+  hours() { return this.t / 60; }
+
   private updateAnomalies() {
     if (this.opts.anomalies && this.t >= this.nextAnomaly) {
       this.spawnAnomaly();
-      const hours = this.t / 60;
-      const mean = Math.max(C.ANOMALY_MEAN_MIN, C.ANOMALY_MEAN0 - C.ANOMALY_ACCEL * hours);
-      this.nextAnomaly = this.t + mean * (0.5 + this.rng.next());
+      const mean = Math.max(C.ANOMALY_MEAN_MIN, C.ANOMALY_MEAN0 - C.ANOMALY_ACCEL * this.hours());
+      this.nextAnomaly = this.t + mean * (0.6 + 0.8 * this.rng.next());
     }
     for (const a of this.anomalies) if (a.active && this.t >= a.end) this.resolve(a, false);
+    if (this.t >= this.nextDriver) {
+      this.nextDriver += this.driverRegen;
+      this.drivers = Math.min(this.driversMax, this.drivers + 1);
+    }
   }
 
+  nearestStation(x: number, z: number, line?: number) {
+    const cand = line !== undefined ? this.lines[line].stops : this.net.stations.map((_, i) => i);
+    let best = cand[0], bd = Infinity;
+    for (const s of cand) { const d = dist([x, z], this.stPt(s)); if (d < bd) { bd = d; best = s; } }
+    return best;
+  }
+
+  /** Új esemény. Az idő előrehaladtával gyakoribbak és súlyosabbak (lásd config). */
   spawnAnomaly(type?: AnomalyType): Anomaly | null {
-    const r = this.rng;
-    const sev = 1 + (this.t / 60) * 0.25;
-    const types: [AnomalyType, number][] = [
-      ['metro_outage', 2], ['breakdown', 3], ['bridge_closure', 1.5], ['tram_accident', 2],
-      ['crowd_surge', 1.5], ['snow', this.anomalies.some((a) => a.active && a.type === 'snow') ? 0 : 0.6], ['driver_shortage', 1.5],
-    ];
+    const r = this.rng, h = this.hours();
+    const sev = 1 + h * C.SEVERITY_PER_HOUR;
     if (!type) {
-      let x = r.next() * types.reduce((s, t) => s + t[1], 0);
-      type = types.find((t) => (x -= t[1]) < 0)![0];
+      const cand = (Object.keys(ANOMALY_DEFS) as AnomalyType[]).map((k) => {
+        const d = ANOMALY_DEFS[k];
+        let w = h < d.minHour ? 0 : d.weight * (d.severe ? Math.min(1.6, 0.4 + h / 4) : 1);
+        if (k === 'snow' && this.anomalies.some((a) => a.active && a.type === 'snow')) w = 0;
+        return [k, w] as const;
+      });
+      let x = r.next() * cand.reduce((acc, c) => acc + c[1], 0);
+      type = cand.find((c) => (x -= c[1]) < 0)?.[0] ?? 'breakdown';
     }
+    const def = ANOMALY_DEFS[type];
     const a: Anomaly = {
-      id: this.ids.a++, type, title: ANOMALY_TEXT[type].title, text: '', place: '', x: 0, z: 0, start: this.t,
-      end: this.t + 60, fixKind: null, fixTime: 0, unit: null, segs: [], active: true,
-    };
-    const lineSegMid = (l: Line, s0: number, s1: number) => {
-      const p = pointAt(l.geom, (l.geom.stopD[s0] + l.geom.stopD[s1 + 1]) / 2);
-      a.x = p.x; a.z = p.z;
+      id: this.ids.a++, type, title: def.title, text: '', place: '', x: 0, z: 0, start: this.t, end: this.t + 60,
+      active: true, fix: {}, unit: null, used: [], segs: [],
     };
     const stName = (s: number) => this.net.stations[s].name;
     const base = this.lines.filter((l) => !l.temp && l.active);
+    const ofMode = (ms: Mode[]) => base.filter((l) => ms.includes(l.mode));
+    const segMid = (l: Line, s0: number, s1: number) => {
+      const p = pointAt(l.geom, (l.geom.stopD[s0] + l.geom.stopD[s1 + 1]) / 2);
+      a.x = p.x; a.z = p.z;
+    };
+    const segPlace = (l: Line, s0: number, s1: number) => `${modeName(l.mode)} ${l.name}, ${stName(l.stops[s0])} – ${stName(l.stops[s1 + 1])}`;
+    const atStation = (s: number) => { a.station = s; [a.x, a.z] = this.stPt(s); a.place = stName(s); };
+    const blockRange = (l: Line, len: number) => {
+      len = Math.min(len, l.n - 1);
+      const s0 = r.int(l.n - len);
+      for (let i = s0; i < s0 + len; i++) this.block(a, l.idx, i);
+      a.line = l.idx; segMid(l, s0, s0 + len - 1); a.place = segPlace(l, s0, s0 + len - 1);
+    };
+    const breakVehicle = (ms: Mode[]) => {
+      const cand = this.vehicles.filter((v) => !v.broken && !v.retire && ms.includes(this.lines[v.line].mode) && !this.lines[v.line].temp);
+      if (!cand.length) return false;
+      const v = r.pick(cand), l = this.lines[v.line];
+      const i = this.stopOf(l, v.k);
+      const seg = Math.max(0, Math.min(l.n - 2, v.atStop ? (this.departDir(l, v.k) > 0 ? i : i - 1) : v.u < l.geom.L ? i - 1 : i));
+      v.broken = true; a.vehicle = v.id; a.line = l.idx;
+      const s = l.stops[i];
+      for (let t = 0; t < this.N; t++) { this.waiting[s][t] += v.load[t]; v.load[t] = 0; }
+      v.total = 0;
+      this.block(a, l.idx, seg);
+      const p = this.vehiclePos(v); a.x = p.x; a.z = p.z;
+      a.place = segPlace(l, seg, seg);
+      return true;
+    };
+    const slowLine = (l: Line, f: number) => {
+      l.speedMul = f; a.speedLine = l.idx; a.speedFactor = f; a.line = l.idx;
+      segMid(l, 0, l.n - 2); a.place = `${modeName(l.mode)} ${l.name}`;
+      if (l.mode === 'rail' || l.mode === 'volan') a.station = l.stops[l.n - 1]; // a pályaudvar
+      this.dirty = true;
+    };
+    const free = (ms: Mode[]) => ofMode(ms).filter((l) => l.speedMul >= 1);
     switch (type) {
-      case 'metro_outage': {
-        const l = r.pick(base.filter((l) => l.mode === 'metro'));
-        const len = Math.min(l.n - 1, 1 + r.int(Math.min(3, Math.ceil(sev))));
-        const s0 = r.int(l.n - len);
-        for (let s = s0; s < s0 + len; s++) this.block(a, l.idx, s);
-        a.place = `${l.name} ${stName(l.stops[s0])} – ${stName(l.stops[s0 + len])}`;
-        lineSegMid(l, s0, s0 + len - 1);
-        a.end = this.t + r.range(40, 75) * sev; a.fixKind = 'mechanic'; a.fixTime = 15; a.line = l.idx;
+      case 'metro_signal':
+        blockRange(r.pick(ofMode(['metro'])), 1 + r.int(Math.min(3, Math.ceil(sev))));
+        a.end = this.t + r.range(35, 60) * sev; a.fix.mechanic = 14;
+        break;
+      case 'metro_alarm': {
+        const s = r.pick([...new Set(ofMode(['metro']).flatMap((l) => l.stops))]);
+        atStation(s);
+        for (const l of ofMode(['metro'])) {
+          const i = l.stops.indexOf(s);
+          if (i < 0) continue;
+          if (i > 0) this.block(a, l.idx, i - 1);
+          if (i < l.n - 1) this.block(a, l.idx, i);
+          a.line ??= l.idx;
+        }
+        a.end = this.t + r.range(25, 40); a.fix.police = 8;
         break;
       }
-      case 'breakdown': {
-        const cand = this.vehicles.filter((v) => !v.broken && !v.retire && !this.lines[v.line].temp);
+      case 'escalator': {
+        const st = [...new Set(ofMode(['metro']).flatMap((l) => l.stops))].filter((s) => this.net.stations[s].w >= 2 && this.stationCapMul[s] === 1);
+        if (!st.length) return null;
+        const s = r.pick(st);
+        atStation(s); this.stationCapMul[s] = 0.45; a.capStation = s;
+        a.end = this.t + r.range(50, 80); a.fix.mechanic = 10;
+        break;
+      }
+      case 'tram_car':
+        blockRange(r.pick(ofMode(['tram'])), 1);
+        a.end = this.t + 70 * sev; a.fix.police = 8;
+        break;
+      case 'tram_derail':
+        if (!breakVehicle(['tram'])) return null;
+        a.end = this.t + 120 * sev; a.fix.mechanic = 22;
+        break;
+      case 'overhead':
+        blockRange(r.pick(ofMode(['tram', 'trolley'])), 1 + r.int(2));
+        a.end = this.t + 90 * sev; a.fix.mechanic = 16;
+        break;
+      case 'trolley_pole':
+        if (!breakVehicle(['trolley'])) return null;
+        a.end = this.t + 12; a.fix.mechanic = 3;
+        break;
+      case 'breakdown':
+        if (!breakVehicle(ANOMALY_MODES.breakdown!)) return null;
+        a.end = this.t + 100 * sev; a.fix.mechanic = 8;
+        break;
+      case 'traffic_jam': case 'volan_jam': {
+        const cand = free(ANOMALY_MODES[type]!);
         if (!cand.length) return null;
-        const v = r.pick(cand), l = this.lines[v.line];
-        const k = v.k, i = this.stopOf(l, k);
-        const seg = v.atStop ? Math.max(0, Math.min(l.n - 2, this.departDir(l, k) > 0 ? i : i - 1))
-          : (v.u < l.geom.L ? i - 1 : i);
-        const segC = Math.max(0, Math.min(l.n - 2, seg));
-        v.broken = true; a.vehicle = v.id;
-        const s = l.stops[i];
-        for (let t = 0; t < this.N; t++) { this.waiting[s][t] += v.load[t]; v.load[t] = 0; }
-        v.total = 0;
-        this.block(a, l.idx, segC);
-        const p = this.vehiclePos(v); a.x = p.x; a.z = p.z;
-        a.place = `${modeName(l.mode)} ${l.name}, ${stName(l.stops[segC])} – ${stName(l.stops[segC + 1])}`;
-        a.end = this.t + 110 * sev; a.fixKind = 'mechanic'; a.fixTime = 8; a.line = l.idx;
+        slowLine(r.pick(cand), type === 'traffic_jam' ? 0.4 : 0.3);
+        a.end = this.t + (type === 'traffic_jam' ? r.range(40, 70) : r.range(50, 90)); a.fix.police = type === 'traffic_jam' ? 6 : 10;
+        break;
+      }
+      case 'terminal_crowd': {
+        const s = r.pick(ofMode(['volan']).map((l) => l.stops[l.n - 1]));
+        atStation(s);
+        a.surge = 15 + 8 * sev; this.surge[s] += a.surge;
+        a.end = this.t + r.range(35, 50); a.fix.police = 8;
+        break;
+      }
+      case 'train_delay': {
+        const cand = free(['rail']);
+        if (!cand.length) return null;
+        slowLine(r.pick(cand), 0);
+        a.end = this.t + r.range(20, 40) * Math.sqrt(sev); a.fix.mechanic = 12;
+        break;
+      }
+      case 'train_cancel': {
+        const cand = ofMode(['rail']).filter((l) => this.activeVehicles(l) >= 2);
+        if (!cand.length) return null;
+        const l = r.pick(cand);
+        this.vehicles.find((v) => v.line === l.idx && !v.retire && !v.broken)!.retire = 2;
+        a.retired = 1; a.line = l.idx; a.station = l.stops[l.n - 1];
+        segMid(l, 0, l.n - 2); a.place = l.name;
+        a.end = this.t + r.range(60, 100);
+        this.dirty = true;
         break;
       }
       case 'bridge_closure': {
@@ -467,55 +575,41 @@ export class Sim {
         if (!open.length) return null;
         const b = r.pick(open);
         this.closedBridges.add(b.id); a.bridge = b.id;
-        for (const l of this.lines) l.geom.segBridge.forEach((sb, s) => { if (sb === b.id) this.block(a, l.idx, s); });
+        for (const l of this.lines) l.geom.segBridge.forEach((sb, i) => { if (sb === b.id) this.block(a, l.idx, i); });
         a.x = (b.a[0] + b.b[0]) / 2; a.z = (b.a[1] + b.b[1]) / 2; a.place = b.name;
         const variant = r.int(3);
-        a.text = fill(ANOMALY_TEXT.bridge_closure.texts[variant], b.name);
-        a.end = this.t + r.range(45, 90) * sev;
-        if (variant === 0) { a.fixKind = 'police'; a.fixTime = 12; }
-        if (variant === 1) { a.fixKind = 'police'; a.fixTime = 25; }
-        break;
-      }
-      case 'tram_accident': {
-        const l = r.pick(base.filter((l) => l.mode === 'tram'));
-        const s = r.int(l.n - 1);
-        this.block(a, l.idx, s);
-        lineSegMid(l, s, s);
-        a.place = `${l.name}-es villamos, ${stName(l.stops[s])}`;
-        a.end = this.t + 90 * sev; a.fixKind = 'police'; a.fixTime = 10; a.line = l.idx;
+        a.text = fill(ANOMALY_TEXT.bridge_closure[variant], b.name);
+        a.end = this.t + r.range(45, 90) * sev; a.fix.police = [12, 20, 30][variant];
         break;
       }
       case 'crowd_surge': {
-        const s = this.net.st(r.pick(['puskas', 'nepliget', 'florian', 'sziget_eszak', 'keleti', 'hosok']));
-        a.station = s; a.surge = (18 + 10 * sev);
-        this.surge[s] += a.surge;
-        [a.x, a.z] = this.stPt(s); a.place = stName(s);
-        a.end = this.t + r.range(35, 55);
+        atStation(this.net.st(r.pick(['puskas', 'nepliget', 'florian', 'sziget_eszak', 'keleti', 'hosok'])));
+        a.surge = 18 + 10 * sev; this.surge[a.station!] += a.surge;
+        a.end = this.t + r.range(35, 55); a.fix.police = 8;
         break;
       }
-      case 'snow': {
+      case 'snow':
         this.speedMul = { surface: 0.6, metro: 0.9 };
         this.dirty = true;
-        a.x = 0; a.z = 0; a.place = 'egész Budapest';
-        a.end = this.t + r.range(50, 80) * Math.sqrt(sev);
+        a.place = 'egész Budapest';
+        a.end = this.t + r.range(50, 80) * Math.sqrt(sev); a.fix.mechanic = 15;
         break;
-      }
       case 'driver_shortage': {
-        const cand = base.filter((l) => (l.mode === 'tram' || l.mode === 'bus') && this.activeVehicles(l) >= 3);
+        const cand = ofMode(ANOMALY_MODES.driver_shortage!).filter((l) => this.activeVehicles(l) >= 3);
         if (!cand.length) return null;
         const l = r.pick(cand);
         const vs = this.vehicles.filter((v) => v.line === l.idx && !v.retire && !v.broken);
-        const nOut = Math.max(1, Math.floor(vs.length * Math.min(0.7, 0.4 + 0.05 * sev)));
+        const nOut = Math.max(1, Math.floor(vs.length * Math.min(0.7, 0.35 + 0.05 * sev)));
         for (let j = 0; j < nOut; j++) vs[j * Math.floor(vs.length / nOut)].retire = 2;
         a.retired = nOut; a.line = l.idx;
         for (const s of l.stops) this.stationBump[s] += 0.1;
-        lineSegMid(l, 0, l.n - 2); a.place = `${modeName(l.mode)} ${l.name}`;
+        segMid(l, 0, l.n - 2); a.place = `${modeName(l.mode)} ${l.name}`;
         a.end = this.t + r.range(80, 130) * sev;
         this.dirty = true;
         break;
       }
     }
-    if (!a.text) a.text = fill(r.pick(ANOMALY_TEXT[type].texts), a.place);
+    if (!a.text) a.text = fill(r.pick(ANOMALY_TEXT[type]), a.place);
     this.anomalies.push(a);
     this.events.push({ kind: 'anomaly', text: a.text, anomaly: a.id });
     return a;
@@ -528,11 +622,14 @@ export class Sim {
     if (a.bridge) this.closedBridges.delete(a.bridge);
     if (a.vehicle !== undefined) { const v = this.vehicles.find((x) => x.id === a.vehicle); if (v) v.broken = false; }
     if (a.station !== undefined && a.surge) this.surge[a.station] = Math.max(0, this.surge[a.station] - a.surge);
+    if (a.capStation !== undefined) this.stationCapMul[a.capStation] = 1;
+    if (a.speedLine !== undefined) this.lines[a.speedLine].speedMul = 1;
     if (a.type === 'snow') this.speedMul = { surface: 1, metro: 1 };
     if (a.retired && a.line !== undefined) {
       const L2 = 2 * this.lines[a.line].geom.L;
       for (let j = 0; j < a.retired; j++) this.spawnVehicle(a.line, (j * L2) / a.retired);
     }
+    if (a.replLine !== undefined) this.disbandReplacement(a.replLine);
     if (a.unit !== null) {
       const u = this.units[a.unit];
       if (u.state !== 'back' && u.state !== 'idle') this.sendHome(u);
@@ -541,18 +638,67 @@ export class Sim {
     this.events.push({ kind: 'resolved', text: `${fixed ? 'Elhárítva' : 'Megszűnt'}: ${a.title} – ${a.place}`, anomaly: a.id });
   }
 
-  // ---------- egységek (szerelő / rendőr) ----------
-  dispatch(anomalyId: number): string | null {
-    const a = this.anomalies.find((x) => x.id === anomalyId);
-    if (!a || !a.active) return 'Nincs ilyen aktív esemény.';
-    if (!a.fixKind) return 'Ezt nem lehet kiküldött egységgel megoldani.';
-    if (a.unit !== null) return 'Már úton van valaki.';
-    const u = this.sendUnit(a.fixKind, [a.x, a.z]);
-    if (typeof u === 'string') return u;
-    u.anomaly = a.id; a.unit = u.id;
+  /** Elérhető-e most egy válasz (UI és bot számára). */
+  canRespond(a: Anomaly, kind: ResponseKind): boolean {
+    if (!a.active || a.used.includes(kind)) return false;
+    switch (kind) {
+      case 'mechanic': case 'plow': return a.unit === null && this.units.some((u) => u.kind === 'mechanic' && u.state === 'idle');
+      case 'police': return a.unit === null && this.units.some((u) => u.kind === 'police' && u.state === 'idle');
+      case 'overtime': return this.drivers > 0;
+      case 'replacement': return this.busPool > 0 && a.line !== undefined;
+      case 'announce': return this.t >= this.announceReady;
+      case 'boost': return Object.values(this.reserves).some((x) => x > 0) && this.t >= this.boostReady;
+    }
+  }
+
+  /** Válasz egy eseményre. Hibaüzenetet ad vissza, ha nem sikerült. */
+  respond(aid: number, kind: ResponseKind): string | null {
+    const a = this.anomalies.find((x) => x.id === aid);
+    if (!a?.active) return 'Az esemény már megszűnt.';
+    if (!ANOMALY_DEFS[a.type].responses.includes(kind)) return 'Erre az eseményre ez nem alkalmazható.';
+    if (a.used.includes(kind)) return 'Ezt már megtetted.';
+    switch (kind) {
+      case 'mechanic': case 'police': case 'plow': {
+        if (a.unit !== null) return 'Már úton van valaki.';
+        const u = this.sendUnit(kind === 'police' ? 'police' : 'mechanic', [a.x, a.z]);
+        if (typeof u === 'string') return u;
+        u.anomaly = a.id; a.unit = u.id;
+        return null;
+      }
+      case 'overtime':
+        if (this.drivers < 1) return 'Nincs sofőrkeret.';
+        this.drivers--;
+        this.resolve(a, true);
+        return null;
+      case 'replacement': {
+        if (a.line === undefined) return 'Nincs pótolható szakasz.';
+        const l = this.lines[a.line];
+        const segs = a.segs.filter((x) => x.line === a.line).map((x) => x.seg);
+        const stops = segs.length ? l.stops.slice(Math.min(...segs), Math.max(...segs) + 2) : l.stops;
+        const res = this.createReplacement(stops, 3);
+        if (typeof res === 'string') return res;
+        a.replLine = res;
+        break;
+      }
+      case 'boost': {
+        const l = a.line !== undefined ? this.lines[a.line] : null;
+        let err: string | null = 'Nincs tartalék.';
+        if (l && l.mode !== 'replacement' && l.speedMul > 0) err = this.adjustLine(l.idx, 1);
+        if (err) err = this.boostConnections(a.station ?? this.nearestStation(a.x, a.z, a.line));
+        if (err) return err;
+        break;
+      }
+      case 'announce': {
+        const err = this.announce(a.station ?? this.nearestStation(a.x, a.z, a.line));
+        if (err) return err;
+        break;
+      }
+    }
+    a.used.push(kind);
     return null;
   }
 
+  // ---------- egységek (szerelő / rendőr) ----------
   /** A legközelebbi szabad egység kiküldése egy helyszínre. */
   private sendUnit(kind: 'mechanic' | 'police', to: Vec2): Unit | string {
     let best: Unit | null = null, bestD = Infinity, bestPath: Vec2[] | null = null;
@@ -579,6 +725,7 @@ export class Sim {
 
   /** Csatlakozó járatok sűrítése egy megállóban: a legterheltebb városi vonal kap tartalékot. */
   boostConnections(s: number): string | null {
+    if (this.t < this.boostReady) return 'Még töltődik.';
     const cand = this.lines.filter((l) => l.active && !l.temp && l.stops.includes(s) && l.mode !== 'rail' && l.mode !== 'volan' && this.reserves[l.mode as ReserveKey] > 0);
     if (!cand.length) return 'Nincs tartalék a csatlakozó vonalakhoz.';
     const best = cand.reduce((a, b) => (Math.max(...b.segHeat) > Math.max(...a.segHeat) ? b : a));
@@ -610,7 +757,7 @@ export class Sim {
           if (u.state === 'back') { u.state = 'idle'; u.path = null; }
           else {
             const a = this.anomalies.find((x) => x.id === u.anomaly);
-            u.state = 'work'; u.work = (u.station !== null ? C.CROWD_WORK : a?.fixTime ?? 0) * this.unitWorkMul;
+            u.state = 'work'; u.work = (u.station !== null ? C.CROWD_WORK : a?.fix[u.kind] ?? 0) * this.unitWorkMul;
           }
         }
       } else if (u.state === 'work') {
@@ -746,6 +893,8 @@ export class Sim {
       }
       case 'big_buses': this.busCapMul *= 1.4; break;
       case 'pr': this.announceCooldown *= 0.6; this.announceStrength = Math.min(0.6, this.announceStrength + 0.1); break;
+      case 'more_drivers': this.driversMax++; this.drivers++; this.driverRegen *= 0.7; break;
+      case 'reserve_rail': this.reserves.rail++; this.reserves.volan++; break;
     }
     this.events.push({ kind: 'info', text: `Fejlesztés: ${UPGRADE_TEXT[key].title}` });
   }

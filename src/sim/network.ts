@@ -1,6 +1,14 @@
 // Hálózat betöltése és geometria (tiszta logika, DOM nélkül).
 export type Vec2 = [number, number];
-export type Mode = 'metro' | 'tram' | 'bus' | 'replacement';
+export type Mode = 'metro' | 'tram' | 'trolley' | 'bus' | 'volan' | 'rail' | 'replacement';
+
+/** Járművek alapszíne típusonként. */
+export const MODE_COLOR: Record<Mode, string> = {
+  metro: '#8e44ad', tram: '#ffd200', trolley: '#e2231a', bus: '#1e6fd9', volan: '#ff8c1a', rail: '#55626f', replacement: '#00b3b3',
+};
+export const MODE_NAME: Record<Mode, string> = {
+  metro: 'metró', tram: 'villamos', trolley: 'troli', bus: 'busz', volan: 'Volánbusz', rail: 'vonat', replacement: 'pótlóbusz',
+};
 
 export interface StationDef { id: string; name: string; x: number; z: number; w: number; island?: boolean }
 export interface BridgeDef { id: string; name: string; a: Vec2; b: Vec2; mid?: Vec2 }

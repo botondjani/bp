@@ -16,6 +16,7 @@ export interface Rec { score: number; minutes: number; delivered: number; date: 
 export const loadRecords = (): Rec[] => { try { return JSON.parse(localStorage.getItem(REC_KEY) ?? '[]'); } catch { return []; } };
 
 export interface Controls { speed: number; paused: boolean }
+export const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
 export class UI {
   selected: Pick = null;
@@ -55,7 +56,7 @@ export class UI {
       <div class="hudbox res" id="res"></div>
       <div class="hudbox btns">
         <button data-k="pause" title="Szünet (Space)">⏸</button>
-        <button data-k="s1" title="1× (1)">1×</button><button data-k="s2" title="2× (2)">2×</button><button data-k="s4" title="4× (3)">4×</button>
+        <button data-k="slower" title="Lassítás (−)">−</button><span id="speedTxt" class="speed">1×</span><button data-k="faster" title="Gyorsítás (+)">+</button>
         <button data-k="view" title="Nézet (H)" id="viewBtn">Terhelés</button>
         <button data-k="draft" title="Pótlóbusz-útvonal rajzolása (P)" id="draftBtn">🚌 Pótlóbusz</button>
         <button data-k="mute" id="muteBtn" title="Hang">🔊</button>
@@ -67,7 +68,8 @@ export class UI {
       this.hotkey(k);
     });
     window.addEventListener('keydown', (e) => {
-      const map: Record<string, string> = { ' ': 'pause', '1': 's1', '2': 's2', '3': 's4', h: 'view', p: 'draft', Escape: 'cancel' };
+      const map: Record<string, string> = { ' ': 'pause', '+': 'faster', '=': 'faster', '-': 'slower', h: 'view', p: 'draft', Escape: 'cancel' };
+      SPEEDS.forEach((_, i) => { map[String(i + 1)] = `s${i}`; });
       const k = map[e.key];
       if (k) { e.preventDefault(); this.hotkey(k); }
     });
@@ -75,7 +77,10 @@ export class UI {
 
   hotkey(k: string) {
     if (k === 'pause') this.ctl.paused = !this.ctl.paused;
-    if (k === 's1' || k === 's2' || k === 's4') { this.ctl.speed = +k.slice(1); this.ctl.paused = false; }
+    const si = SPEEDS.indexOf(this.ctl.speed);
+    if (k === 'faster') { this.ctl.speed = SPEEDS[Math.min(SPEEDS.length - 1, si + 1)]; this.ctl.paused = false; }
+    if (k === 'slower') { this.ctl.speed = SPEEDS[Math.max(0, si - 1)]; this.ctl.paused = false; }
+    if (/^s\d$/.test(k)) { this.ctl.speed = SPEEDS[+k.slice(1)]; this.ctl.paused = false; }
     if (k === 'view') this.view.heatMode = !this.view.heatMode;
     if (k === 'mute') setMuted(!muted);
     if (k === 'draft') this.draft = this.draft ? null : [];
@@ -244,8 +249,9 @@ export class UI {
       <span title="Utastájékoztatás">📢 ${cd > 0 ? Math.ceil(cd) + 'p' : 'kész'}</span>`;
     for (const b of document.querySelectorAll<HTMLButtonElement>('#hud .btns button')) {
       const k = b.dataset.k;
-      b.classList.toggle('on', (k === 'pause' && this.ctl.paused) || (!this.ctl.paused && k === `s${this.ctl.speed}`) || (k === 'draft' && !!this.draft));
+      b.classList.toggle('on', (k === 'pause' && this.ctl.paused) || (k === 'draft' && !!this.draft));
     }
+    $('speedTxt').textContent = this.ctl.paused ? 'szünet' : `${String(this.ctl.speed).replace('.', ',')}×`;
     $('viewBtn').textContent = this.view.heatMode ? 'Nézet: terhelés' : 'Nézet: vonalszín';
     $('muteBtn').textContent = muted ? '🔇' : '🔊';
   }

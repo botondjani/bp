@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Sim, Vehicle } from '../sim/sim';
-import type { Mode } from '../sim/network';
+import { MODE_COLOR, type Mode } from '../sim/network';
 import { buildCity, City, S } from './city';
 import { Terrain, WATER_Y } from './terrain';
 
@@ -23,10 +23,14 @@ const MAXV = 600;
 const VEH: Record<Mode, { len: number; w: number; h: number }> = {
   metro: { len: 10, w: 2.6, h: 2.4 },
   tram: { len: 8, w: 2.1, h: 2.1 },
+  trolley: { len: 5.5, w: 2, h: 2.1 },
   bus: { len: 5, w: 2, h: 2 },
+  volan: { len: 5.8, w: 2.1, h: 2.3 },
+  rail: { len: 16, w: 2.7, h: 2.7 },
   replacement: { len: 5, w: 2, h: 2 },
 };
-const LINE_W: Record<Mode, number> = { metro: 3.4, tram: 2.5, bus: 1.9, replacement: 2.2 };
+const MODES = Object.keys(VEH) as Mode[];
+const LINE_W: Record<Mode, number> = { metro: 3.4, tram: 2.5, trolley: 1.9, bus: 1.9, volan: 1.9, rail: 3.2, replacement: 2.2 };
 
 interface LineMesh { mesh: THREE.Mesh; segRanges: [number, number][]; base: THREE.Color; line: number }
 
@@ -45,6 +49,8 @@ export class View {
   private bodies = new Map<Mode, THREE.InstancedMesh>();
   private roofs = new Map<Mode, THREE.InstancedMesh>();
   private bodyIds = new Map<Mode, number[]>();
+  private halos: THREE.InstancedMesh;
+  private haloN = 0;
   private units: THREE.InstancedMesh;
   private beacons: THREE.InstancedMesh;
   private markers: THREE.InstancedMesh;
@@ -87,7 +93,12 @@ export class View {
     this.rings = new THREE.InstancedMesh(new THREE.TorusGeometry(2.6, 0.55, 6, 16).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial(), N);
     this.scene.add(this.stations, this.rings);
 
-    for (const m of ['metro', 'tram', 'bus', 'replacement'] as Mode[]) {
+    // telítettség szerint pulzáló glória a járművek alatt
+    this.halos = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), MAXV * 2);
+    this.halos.count = 0;
+    this.scene.add(this.halos);
+    for (const m of MODES) {
       const d = VEH[m];
       const body = new THREE.InstancedMesh(vehicleGeo(m, d), new THREE.MeshLambertMaterial({ flatShading: true }), MAXV);
       const roof = new THREE.InstancedMesh(new THREE.BoxGeometry(d.len * 0.9, 0.35, d.w * 0.92).translate(0, d.h + 0.18, 0), new THREE.MeshBasicMaterial(), MAXV);
@@ -243,7 +254,11 @@ export class View {
     // járművek
     const counts = new Map<Mode, number>();
     for (const m of this.bodies.keys()) { counts.set(m, 0); this.bodyIds.get(m)!.length = 0; }
+    this.haloN = 0;
     for (const v of sim.vehicles) this.placeVehicle(v, alpha, counts, blink);
+    this.halos.count = this.haloN;
+    this.halos.instanceMatrix.needsUpdate = true;
+    if (this.halos.instanceColor) this.halos.instanceColor.needsUpdate = true;
     for (const [m, n] of counts) {
       const b = this.bodies.get(m)!, r = this.roofs.get(m)!;
       b.count = r.count = n;
@@ -313,9 +328,21 @@ export class View {
     const body = this.bodies.get(m)!, roof = this.roofs.get(m)!;
     body.setMatrixAt(i, this.tmpM);
     roof.setMatrixAt(i, this.tmpM);
-    body.setColorAt(i, this.tmpC.set(l.color));
+    body.setColorAt(i, this.tmpC.set(MODE_COLOR[m]));
+    const load = v.total / sim.capOf(v);
     if (v.broken) roof.setColorAt(i, this.tmpC.setRGB(blink, 0, 0));
-    else roof.setColorAt(i, heat(vehHeat(v.total / sim.capOf(v)), this.tmpC));
+    else roof.setColorAt(i, heat(vehHeat(load), this.tmpC));
+    // glória: a telítettség színével pulzál, telebb járműnél erősebben és gyorsabban
+    if (this.haloN < MAXV * 2) {
+      const d = VEH[m], f = Math.max(0, Math.min(1, vehHeat(load)));
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * (2 + 5 * f) + v.id * 1.7);
+      const s = 1 + 0.25 * pulse * (0.4 + f);
+      this.tmpM.compose(new THREE.Vector3(p.x * S + nx * off, y + 0.12, p.z * S + nz * off), this.q, new THREE.Vector3((d.len + 3) * s, 1, (d.w + 3) * s));
+      this.halos.setMatrixAt(this.haloN, this.tmpM);
+      if (v.broken) this.tmpC.setRGB(blink, 0, 0);
+      else heat(vehHeat(load), this.tmpC).multiplyScalar((0.25 + 0.75 * f) * (0.35 + 0.65 * pulse));
+      this.halos.setColorAt(this.haloN++, this.tmpC);
+    }
     this.bodyIds.get(m)!.push(v.id);
     counts.set(m, i + 1);
   }

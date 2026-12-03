@@ -1,7 +1,7 @@
 // A szimulációs motor. Fix lépésköz, DOM nélkül, determinisztikus (seed).
 import netJson from '../data/network.json';
 import * as C from './config';
-import { buildGeom, dist, LineGeom, Mode, Net, NetworkDef, pointAt, Vec2 } from './network';
+import { buildGeom, dist, LineGeom, Mode, MODE_COLOR, MODE_NAME, Net, NetworkDef, pointAt, Vec2 } from './network';
 import { RouteLine, Routing } from './routing';
 import { ANNOUNCE_TEXT, ANOMALY_TEXT, UPGRADE_TEXT } from './texts';
 
@@ -40,7 +40,7 @@ export interface Unit {
   anomaly: number | null; work: number;
 }
 export interface SimEvent { kind: 'anomaly' | 'resolved' | 'info' | 'gameover' | 'upgrade'; text: string; anomaly?: number }
-export type ReserveKey = 'metro' | 'tram' | 'bus';
+export type ReserveKey = Exclude<Mode, 'replacement'>;
 export interface SimOptions { seed?: number; anomalies?: boolean; gameOver?: boolean }
 
 const reserveKey = (m: Mode): ReserveKey | null => (m === 'replacement' ? null : m);
@@ -68,7 +68,7 @@ export class Sim {
   gameOver = false;
   anomalies: Anomaly[] = [];
   units: Unit[] = [];
-  reserves: Record<ReserveKey, number> = { metro: 1, tram: 2, bus: 2 };
+  reserves: Record<ReserveKey, number> = { metro: 1, tram: 2, trolley: 1, bus: 2, volan: 1, rail: 1 };
   busPool = 6;
   busPoolMax = 6;
   announceReady = 0;
@@ -591,7 +591,7 @@ export class Sim {
     }
     const n = this.lines.filter((l) => l.temp).length + 1;
     const l = this.addLine({
-      id: `P${n}`, name: `P${n}`, mode: 'replacement', color: '#ff7a00', capacity: 90, speed: 0.33, headway: 6,
+      id: `P${n}`, name: `P${n}`, mode: 'replacement', color: MODE_COLOR.replacement, capacity: 90, speed: 0.33, headway: 6,
       stops: st, geom: buildGeom(st.map((s) => this.stPt(s)), segs, this.net), temp: true,
     });
     this.busPool -= nb;
@@ -702,6 +702,4 @@ function mkPath(p: Vec2[]) {
   for (let i = 1; i < p.length; i++) cum.push(cum[i - 1] + dist(p[i - 1], p[i]));
   return { pts: p, cum };
 }
-export function modeName(m: Mode) {
-  return { metro: 'metró', tram: 'villamos', bus: 'busz', replacement: 'pótlóbusz' }[m];
-}
+export function modeName(m: Mode) { return MODE_NAME[m]; }

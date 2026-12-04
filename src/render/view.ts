@@ -61,6 +61,7 @@ export class View {
   private beacons: THREE.InstancedMesh;
   private markers: THREE.InstancedMesh;
   private draft: THREE.Line;
+  private routes: THREE.LineSegments;
   private fly: { from: THREE.Vector3; to: THREE.Vector3; camFrom: THREE.Vector3; t: number } | null = null;
   private tmpM = new THREE.Matrix4();
   private tmpC = new THREE.Color();
@@ -137,6 +138,9 @@ export class View {
     this.units.count = this.beacons.count = this.markers.count = 0;
     this.scene.add(this.units, this.beacons, this.markers);
 
+    this.routes = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, fog: false }));
+    this.routes.frustumCulled = false;
+    this.scene.add(this.routes);
     this.draft = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0xff7a00, dashSize: 4, gapSize: 3 }));
     this.scene.add(this.draft);
     this.resize();
@@ -316,7 +320,7 @@ export class View {
     for (const un of sim.units) {
       if (un.state === 'idle' || un.state === 'gone') continue;
       this.q.setFromAxisAngle(this.up, -un.ang);
-      this.tmpM.compose(new THREE.Vector3(un.x * S, this.ter.lineY('bus', un.x, un.z), un.z * S), this.q, new THREE.Vector3(1.6, 1.6, 1.6));
+      this.tmpM.compose(new THREE.Vector3(un.x * S, this.ter.lineY('bus', un.x, un.z), un.z * S), this.q, new THREE.Vector3(2.6, 2.6, 2.6));
       this.units.setMatrixAt(u, this.tmpM);
       this.beacons.setMatrixAt(u, this.tmpM);
       this.units.setColorAt(u, this.tmpC.set(un.kind === 'police' ? 0xf4f4f4 : 0xffa000));
@@ -325,6 +329,28 @@ export class View {
       u++;
     }
     this.units.count = this.beacons.count = u;
+    // a kiküldött egységek hátralévő útvonala szaggatott vonallal
+    const rp: number[] = [], rc: number[] = [];
+    for (const un of sim.units) {
+      if (un.state !== 'go' || !un.path) continue;
+      const pts = [[un.x, un.z] as const, ...un.path.pts.filter((_, i) => un.path!.cum[i] > un.d)];
+      const col = un.kind === 'police' ? [0.3, 0.55, 1] : [1, 0.62, 0.1];
+      for (let i = 1; i < pts.length; i++) {
+        const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
+        const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / 0.04));
+        for (let j = 0; j < n; j += 2) {   // szaggatás: minden második darab
+          const t0 = j / n, t1 = Math.min(1, (j + 1) / n);
+          for (const t of [t0, t1]) {
+            const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+            rp.push(x * S, this.ter.groundY(x, z) + 2.5, z * S); rc.push(...col);
+          }
+        }
+      }
+    }
+    const rg = this.routes.geometry;
+    rg.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
+    rg.setAttribute('color', new THREE.Float32BufferAttribute(rc, 3));
+    rg.computeBoundingSphere();
     for (const x of [this.units, this.beacons]) { x.instanceMatrix.needsUpdate = true; if (x.instanceColor) x.instanceColor.needsUpdate = true; }
 
     // anomáliák pulzáló gyűrűi

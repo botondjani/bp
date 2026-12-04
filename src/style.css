@@ -188,3 +188,23 @@ button.primary:hover:not(:disabled) { background: #ffc233; }
   .fopt { flex-wrap: wrap; }
   .fopt button { min-height: 38px; }
 }
+
+/* események: sorszám, állapotsor, folyamatjelző */
+.num { display: inline-block; min-width: 20px; height: 20px; line-height: 20px; text-align: center; border-radius: 10px; background: #ff3b30; color: #fff; font-weight: 800; font-size: 12px; margin-right: 6px; }
+.card.s-going .num, .card.s-working .num { background: #ff9500; }
+.card.s-eased .num { background: #d4a000; }
+.card.s-going, .card.s-working { border-left-color: #ff9500; opacity: .92; }
+.card.s-eased { border-left-color: #d4a000; }
+.cs { font-size: 12px; margin: 2px 0 6px; opacity: .9; }
+.st { font-weight: 700; }
+.st.open { color: #ff6b5b; } .st.eased { color: #ffd23f; } .st.going, .st.working { color: #ffb347; }
+.pbar { height: 6px; background: #24313f; border-radius: 3px; margin-top: 4px; overflow: hidden; }
+.pbar i { display: block; height: 100%; background: #ff9500; transition: width .4s; }
+.pin .pnum { position: absolute; left: 8px; top: -44px; min-width: 18px; height: 18px; line-height: 18px; border-radius: 9px; background: #111; color: #fff; font-size: 11px; text-align: center; border: 1.5px solid #fff; }
+.pin.s-going > span, .pin.s-working > span { background: #ff9500; animation: none; }
+.pin.s-eased > span { background: #d4a000; }
+.badge { position: absolute; left: 0; top: 0; margin: -60px 0 0 -60px; width: 120px; text-align: center; pointer-events: none; animation: rise 4s ease-out forwards; }
+.badge b { display: block; background: #555; color: #fff; border-radius: 8px; padding: 3px 6px; font-size: 13px; }
+.badge.good b { background: #2e9a55; font-size: 15px; box-shadow: 0 0 14px rgba(46, 154, 85, .8); }
+.badge span { display: inline-block; margin-top: 3px; background: rgba(0,0,0,.65); color: #9ff0b5; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 700; }
+@keyframes rise { 0% { opacity: 0; margin-top: -40px; } 10% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; margin-top: -90px; } }

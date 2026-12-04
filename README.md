@@ -12,7 +12,7 @@ npm run build    # dist/index.html – egyetlen önálló fájl, duplakattintás
 
 ## Szerkezet
 - `src/data/network.json` – kitalált, egyszerűsített hálózat (61 csomópont, 4 metró, 4 villamos, 2 troli, 4 busz, 3 vasút, 4 Volán, 7 híd, városhatár), km-koordinátákkal.
-- `src/sim/` – tiszta logika, DOM nélkül: fix lépésköz (10 tick/s, 1 valós mp = 1 játékperc), aggregált utasok (megálló × célmegálló), legrövidebb út átszállással (Dijkstra), anomáliák, eszközök, `bot.ts` a tesztekhez. Hangolás: `config.ts`.
+- `src/sim/` – tiszta logika, DOM nélkül: fix lépésköz (1×-en 5 tick/s, 1 valós mp = fél játékperc), aggregált utasok (megálló × célmegálló), legrövidebb út átszállással (Dijkstra), anomáliák, eszközök, `bot.ts` a tesztekhez. Hangolás: `config.ts`.
 - `src/render/` – Three.js: vonal-hőtérkép, InstancedMesh járművek/megállók/épületek, nappal–éjszaka.
   - `terrain.ts` – domborzat: sík Pest, dombos Buda (Vár-hegy, Gellért-hegy, Rózsadomb, Budai-hegyek); a metró a Duna alatt alagútban halad.
   - `city.ts` – két part, süllyesztett Duna kőrakparttal, Margit-sziget, bérházak tetővel, erdők, sétahajók.
@@ -28,6 +28,7 @@ npm run build    # dist/index.html – egyetlen önálló fájl, duplakattintás
 - Kattintható: megálló/pályaudvar/városhatár, vonal, jármű, híd – mindegyik saját akciókkal.
 - 17 eseménytípus járműtípusonként (`src/sim/anomalies.ts`), mindegyikre legalább egy válasz: szerelő, rendőr, hókotrás, túlóra, pótlóbusz, tartalék jármű, bemondás.
 - Gazdaság (`src/sim/economy.ts`): fejlesztési pontok az elszállított utasok után (ideges városban kevesebb). Beszerzés előre, szállítási idővel (pótlóbusz, szerelő, rendőr, sofőr, tartalék járművek, gyorsabb kivonulás, PR, csuklós pótlóbuszok); sürgős bérlés azonnal, 90 percre, ha valamiből hiány van (a hiányzó válasz mellett jelenik meg); megállóbővítés (+50% férőhely/szint); vonalfejlesztés (új jármű, pályafelújítás +15% sebesség, nagyobb járművek +25%).
+- Átláthatóság: egyszerre legfeljebb 2 esemény (óránként lassan nő, max. 7); minden eseménynek sorszáma van a térképen és a listában; állapotsor (kezeletlen / enyhítve / egység úton / dolgozik, folyamatjelzővel); a kiküldött egységek útvonala látszik; elhárításkor „✓ Megoldva” és −3% idegesség.
 - Szünet új eseménynél (alapból be, a ⏸❗ gombbal kikapcsolható): a játék megáll, a kártya elmondja, mi történt és mit lehet tenni; a ★ a javasolt lépés.
 - Nyugodt nézet: a rendben lévő vonalak és megállók halványak, csak a terhelt (sárga/piros) részek színesek; a glória csak telített járműveknél pulzál.
 - Sebesség 0,25×–8×.
@@ -36,7 +37,7 @@ npm run build    # dist/index.html – egyetlen önálló fájl, duplakattintás
 - 1 teljes játéknap hiba nélkül lefut; csúcsban az átlagos zsúfoltság > 5× az éjjelinél.
 - Minden eseménytípus előidézhető, minden válasza lefut, feloldás után minden visszaáll.
 - Lassú kezdés: az első esemény 25 játékperc után, az első órában ~2 enyhe esemény; az 5. órában már ~5–10 óránként, egyre súlyosabbak.
-- Beavatkozás nélkül a medián túlélés ~430 játékperc (≈ 7 perc 1×-en); bot-stratégiával pontköltés nélkül ~620, pontköltéssel (beszerzés, bérlés, fejlesztés) ~1000.
+- Beavatkozás nélkül a medián túlélés ~285 játékperc (≈ 9–10 valós perc 1×-en); okos reagálással pontköltés nélkül ~700 (2,5×), pontköltéssel ~1540 (5,4×) – a forgalom óráról órára nő, így a legjobb játék is egyszer véget ér.
 
 ## Egyszerűsítések
 - A szerelők/rendőrök légvonalban haladnak, a Dunán a legközelebbi nyitott hídon kelnek át (nincs utcahálózat).

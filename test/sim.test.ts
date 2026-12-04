@@ -155,7 +155,7 @@ describe('balansz: lassú kezdés, egyre nehezebb, eszközökkel tovább bírhat
       if (Math.abs(sim.t - 60) < 0.05) anger60 = sim.cityAnger;
     }
     const inHour = (h: number) => sim.anomalies.filter((a) => a.start >= h * 60 && a.start < (h + 1) * 60).length;
-    return { t: sim.t, anger60, h0: inHour(0), h4: inHour(4) };
+    return { t: sim.t, anger60, h0: inHour(0) };
   };
   const none = seeds.map((s) => run(s, false));
   const bot = seeds.map((s) => run(s, true));
@@ -165,18 +165,32 @@ describe('balansz: lassú kezdés, egyre nehezebb, eszközökkel tovább bírhat
     expect(median(none.map((r) => r.h0))).toBeLessThanOrEqual(4);
     expect(Math.max(...none.map((r) => r.anger60))).toBeLessThan(10);
   });
-  it('egyre nehezebb: az 5. órában legalább kétszer annyi esemény, mint az elsőben', () => {
-    expect(median(none.map((r) => r.h4))).toBeGreaterThanOrEqual(2 * median(none.map((r) => r.h0)));
+  it('egyre nehezebb, de átlátható: idővel több esemény, egyszerre mégis legfeljebb a korlátnyi', () => {
+    const counts = seeds.slice(0, 4).map((seed) => {
+      const sim = new Sim({ seed, gameOver: false });
+      let maxSeen = 0, overCap = false;
+      while (sim.t < 8 * 60) {
+        sim.step();
+        const act = sim.anomalies.filter((a) => a.active).length;
+        maxSeen = Math.max(maxSeen, act);
+        if (act > sim.maxActive()) overCap = true;
+      }
+      const inHour = (h: number) => sim.anomalies.filter((a) => a.start >= h * 60 && a.start < (h + 1) * 60).length;
+      return { h0: inHour(0), h6: inHour(6), maxSeen, overCap };
+    });
+    expect(median(counts.map((c) => c.h6))).toBeGreaterThanOrEqual(2 * median(counts.map((c) => c.h0)));
+    expect(counts.every((c) => !c.overCap)).toBe(true);
+    expect(Math.max(...counts.map((c) => c.maxSeen))).toBeLessThanOrEqual(7);
   });
-  it('beavatkozás nélkül kb. 4–8 perc (240–480 játékperc 1×-en) alatt vége', () => {
+  it('beavatkozás nélkül kb. 8–16 valós perc (240–480 játékperc, 1×-en fél játékperc/mp) alatt vége', () => {
     expect(median(none.map((r) => r.t))).toBeGreaterThan(240);
     expect(median(none.map((r) => r.t))).toBeLessThan(480);
   });
   it('a bot-stratégia érezhetően tovább húzza', () => {
-    // nyugodt kezdés mellett a beavatkozás nélküli játék is hosszabb, ezért 1,35× a küszöb
-    expect(median(botNoEco.map((r) => r.t))).toBeGreaterThan(median(none.map((r) => r.t)) * 1.35);
+    // a beavatkozásnak nagy hatása van: legalább kétszer olyan sokáig bírja
+    expect(median(botNoEco.map((r) => r.t))).toBeGreaterThan(median(none.map((r) => r.t)) * 2);
   });
   it('a pontok okos elköltése (beszerzés, bérlés, fejlesztés) még tovább húzza', () => {
-    expect(median(bot.map((r) => r.t))).toBeGreaterThan(median(botNoEco.map((r) => r.t)) * 1.1);
+    expect(median(bot.map((r) => r.t))).toBeGreaterThan(median(botNoEco.map((r) => r.t)) * 1.5);
   });
 });

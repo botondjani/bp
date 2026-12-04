@@ -3,6 +3,7 @@ import type { Anomaly, Sim } from '../sim/sim';
 import { modeName } from '../sim/sim';
 import { TICKER_FILLER } from '../sim/texts';
 import * as E from '../sim/economy';
+import * as C from '../sim/config';
 import { MODE_NAME } from '../sim/network';
 import { ANOMALY_DEFS, RESPONSE_HINT, RESPONSE_LABEL, type ResponseKind } from '../sim/anomalies';
 import type { Pick, View } from '../render/view';
@@ -38,6 +39,7 @@ export class UI {
   /** Új eseménynél megáll a játék és megmutatja a lehetőségeket. */
   autoPause = localStorage.getItem('budapestKaosz.autoPause') !== '0';
   private focusId: number | null = null;
+  private badges: { el: HTMLDivElement; x: number; z: number; until: number }[] = [];
   private sideSig = '';
   private labels: HTMLDivElement[] = [];
   private pins = new Map<number, HTMLDivElement>();
@@ -212,7 +214,12 @@ export class UI {
         if (this.autoPause && this.focusId === null) this.openFocus(a);
         else if (!this.autoPause) this.popCard(a);
         if (!document.body.classList.contains('side-open')) $('sideToggle').classList.add('alert');
-      } else if (e.kind === 'resolved') { sfx.resolved(); this.say(e.text); }
+      } else if (e.kind === 'resolved') {
+        sfx.resolved(); this.say(e.text);
+        const a = this.sim.anomalies.find((x) => x.id === e.anomaly);
+        if (a) this.badge(a.x, a.z, e.fixed ? '✓ Megoldva!' : 'elmúlt', e.fixed ? `−${C.RESOLVE_BONUS}% idegesség` : '', !!e.fixed);
+        if (e.fixed) this.toastOk(`Megoldva: ${a?.title ?? ''}`);
+      }
       else if (e.kind === 'info') this.say(e.text);
     }
   }
@@ -246,12 +253,22 @@ export class UI {
     if (!a || !a.active) { this.closeFocus(); return; }
     const opts = ANOMALY_DEFS[a.type].responses.map((k) => `<div class="fopt">${this.actionButton(a, k)}<span>${RESPONSE_HINT[k]}</span></div>`).join('');
     $('focus').innerHTML = `<div class="ft">${ICON[a.type]} ${esc(a.title)}</div>
-      <div class="fp">📍 ${esc(a.place)} · <i>${ANOMALY_DEFS[a.type].group}</i> · magától kb. ${Math.ceil(a.end - this.sim.t)} perc múlva múlik el</div>
+      <div class="fp">📍 ${esc(a.place)} · <i>${ANOMALY_DEFS[a.type].group}</i></div>
+      <div class="cs">${this.statusLine(a)}</div>
       <div class="fx">${esc(a.text)}</div>
       <div class="sub2">Mit tehetsz?</div>${opts}
       <div class="fbtm"><button class="go" data-act="focusGo">▶ Folytatás</button>
       <button data-act="focusOff">Ne álljon meg többet</button></div>`;
     $('focus').classList.remove('hidden');
+  }
+
+  /** Rövid ideig látható felirat a térképen (pl. elhárított esemény). */
+  private badge(x: number, z: number, title: string, sub: string, good: boolean) {
+    const el = document.createElement('div');
+    el.className = 'badge' + (good ? ' good' : '');
+    el.innerHTML = `<b>${title}</b>${sub ? `<span>${sub}</span>` : ''}`;
+    $('pins').appendChild(el);
+    this.badges.push({ el, x, z, until: performance.now() + 4000 });
   }
 
   private pinFor(a: Anomaly) {
@@ -261,7 +278,7 @@ export class UI {
       p.className = 'pin';
       p.dataset.act = 'fly';
       p.dataset.id = String(a.id);
-      p.innerHTML = `<span><i>${ICON[a.type]}</i></span>`;
+      p.innerHTML = `<span><i>${ICON[a.type]}</i></span><b class="pnum">${a.id + 1}</b>`;
       $('pins').appendChild(p);
       this.pins.set(a.id, p);
     }
@@ -280,10 +297,18 @@ export class UI {
       if (!pin) continue;
       if (!a.active) { pin.remove(); this.pins.delete(a.id); continue; }
       if (a.type === 'snow') { pin.style.display = 'none'; continue; }
+      pin.className = 'pin s-' + sim.status(a).kind;
       const p = this.view.project(a.x, 14, a.z);
       pin.style.display = p.visible ? '' : 'none';
       pin.style.transform = `translate(${p.x}px, ${p.y}px)`;
     }
+    this.badges = this.badges.filter((b) => {
+      if (performance.now() > b.until) { b.el.remove(); return false; }
+      const p = this.view.project(b.x, 16, b.z);
+      b.el.style.display = p.visible ? '' : 'none';
+      b.el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+      return true;
+    });
     if (this.frame % 2 === 0) {
       const far = this.view.camDistance();
       for (let s = 0; s < sim.N; s++) {
@@ -340,30 +365,24 @@ export class UI {
 
   private updateSide() {
     const sim = this.sim;
-    const act = sim.anomalies.filter((a) => a.active);
+    const rank = { open: 0, eased: 1, going: 2, working: 3 } as const;
+    const act = sim.anomalies.filter((a) => a.active).sort((x, y) => rank[sim.status(x).kind] - rank[sim.status(y).kind] || x.id - y.id);
     const temps = sim.lines.filter((l) => l.temp && l.active);
-    // a visszaszámlálót helyben frissítjük; újrarajzolás csak tényleges változáskor (különben a gombok „elugranak” az ujj alól)
-    for (const el of $('side').querySelectorAll<HTMLElement>('[data-left]')) {
-      const a = sim.anomalies.find((x) => x.id === Number(el.dataset.left));
-      if (a) el.textContent = `~${Math.max(0, Math.ceil(a.end - sim.t))}p`;
+    // az állapotsorokat helyben frissítjük; újrarajzolás csak tényleges változáskor (különben a gombok „elugranak” az ujj alól)
+    for (const el of $('side').querySelectorAll<HTMLElement>('[data-st]')) {
+      const a = sim.anomalies.find((x) => x.id === Number(el.dataset.st));
+      if (a) el.innerHTML = this.statusLine(a);
     }
-    for (const el of $('side').querySelectorAll<HTMLElement>('[data-work]')) {
-      const u = sim.units[Number(el.dataset.work)];
-      if (u) el.textContent = u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`;
-    }
-    const sig = act.map((a) => `${a.id}:${a.unit}:${a.unit !== null && sim.units[a.unit].state === 'go' ? 'go' : 'w'}:${a.used.join()}:${ANOMALY_DEFS[a.type].responses.map((k) => +sim.canRespond(a, k) + '' + +((sim.rentFor(a, k)?.price ?? Infinity) <= sim.points)).join('')}`).join('|') + '#' + temps.map((l) => l.idx).join(',') + sim.busPool;
+    const sig = act.map((a) => `${a.id}:${sim.status(a).kind}:${a.used.join()}:${ANOMALY_DEFS[a.type].responses.map((k) => +sim.canRespond(a, k) + '' + +((sim.rentFor(a, k)?.price ?? Infinity) <= sim.points)).join('')}`).join('|') + '#' + temps.map((l) => l.idx).join(',') + sim.busPool + ':' + sim.maxActive();
     if (sig === this.sideSig) return;
     this.sideSig = sig;
-    const card = (a: Anomaly) => {
-      const left = Math.max(0, Math.ceil(a.end - sim.t));
-      const action = this.anomalyActions(a);
-      return `<div class="card ${a.type}" data-act="fly" data-id="${a.id}">
-        <div class="ct">${ICON[a.type]} <b>${esc(a.title)}</b><span class="left" data-left="${a.id}">~${left}p</span></div>
-        <div class="cp">${esc(a.place)} · <i>${ANOMALY_DEFS[a.type].group}</i></div>
-        <div class="ca">${action}</div></div>`;
-    };
+    const card = (a: Anomaly) => `<div class="card ${a.type} s-${sim.status(a).kind}" data-act="fly" data-id="${a.id}">
+        <div class="ct"><span class="num">${a.id + 1}</span>${ICON[a.type]} <b>${esc(a.title)}</b></div>
+        <div class="cp">${esc(a.place)}</div>
+        <div class="cs" data-st="${a.id}">${this.statusLine(a)}</div>
+        <div class="ca">${this.anomalyActions(a)}</div></div>`;
     $('sideCount').textContent = String(act.length);
-    $('side').innerHTML = `<h3>Aktív események (${act.length})</h3>` +
+    $('side').innerHTML = `<h3>Események (${act.length} / legfeljebb ${sim.maxActive()})</h3>` +
       (act.length ? act.map(card).join('') : '<div class="empty">Minden rendben. Gyanús.</div>') +
       (temps.length ? `<h3>Pótlóbusz-vonalak</h3>` + temps.map((l) => `<div class="card repl"><b>${l.name}</b> ${esc(l.stops.map((s) => sim.net.stations[s].name).join(' – '))}
         <div class="ca"><button data-act="disband" data-id="${l.idx}">✕ Megszüntetés</button></div></div>`).join('') : '');
@@ -465,6 +484,17 @@ export class UI {
       ${closed ? '' : '<div class="hint">Lezárás esetén a vonalak a hídnál visszafordulnak; pótlóbusz a legközelebbi nyitott hídon kel át.</div>'}` + this.related(rel);
   }
 
+  /** Az esemény állapota egy sorban: kezeletlen / enyhítve / egység úton / munka folyamatban (folyamatjelzővel). */
+  private statusLine(a: Anomaly) {
+    const st = this.sim.status(a);
+    const who = st.unitKind === 'police' ? '🚓 Rendőr' : '🔧 Szerelő';
+    const m = Math.max(1, Math.ceil(st.eta));
+    if (st.kind === 'open') return `<span class="st open">● Kezeletlen</span> · magától kb. ${m} perc múlva múlik el`;
+    if (st.kind === 'eased') return `<span class="st eased">● Enyhítve</span> · magától kb. ${m} perc`;
+    if (st.kind === 'going') return `<span class="st going">● ${who} úton</span> · megoldva kb. ${m} perc múlva`;
+    return `<span class="st working">● ${who} dolgozik</span> · még kb. ${m} perc<div class="pbar"><i style="width:${Math.round(st.progress * 100)}%"></i></div>`;
+  }
+
   /** Az esemény kártyáján és az infópanelen megjelenő válaszgombok – minden eseményre van legalább egy. */
   private anomalyActions(a: Anomaly) {
     return ANOMALY_DEFS[a.type].responses.map((k) => this.actionButton(a, k)).join('');
@@ -475,7 +505,7 @@ export class UI {
     const sim = this.sim;
     const u = a.unit !== null ? sim.units[a.unit] : null;
     const unitKind = k === 'mechanic' || k === 'police' || k === 'plow';
-    if (unitKind && u) return `<span class="status" data-work="${u.id}">${u.state === 'go' ? '🚐 úton…' : `⏳ dolgozik (${Math.ceil(u.work)}p)`}</span>`;
+    if (unitKind && u) return '';
     if (a.used.includes(k)) return `<span class="done">✓ ${RESPONSE_LABEL[k].slice(2).trim()}</span>`;
     const ok = sim.canRespond(a, k);
     const primary = ok && ANOMALY_DEFS[a.type].responses.find((x) => sim.canRespond(a, x)) === k;

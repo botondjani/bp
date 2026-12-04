@@ -44,10 +44,12 @@ export interface Anomaly {
 export interface Unit {
   id: number; kind: 'mechanic' | 'police'; home: Vec2; x: number; z: number; ang: number;
   state: 'idle' | 'go' | 'work' | 'back' | 'gone'; path: { pts: Vec2[]; cum: number[] } | null; d: number;
-  anomaly: number | null; station: number | null; work: number; rentUntil?: number;
+  anomaly: number | null; station: number | null; work: number; workTotal?: number; rentUntil?: number;
 }
 export interface Order { id: number; label: string; ready: number; apply: () => void }
-export interface SimEvent { kind: 'anomaly' | 'resolved' | 'info' | 'gameover' | 'upgrade'; text: string; anomaly?: number }
+export interface SimEvent { kind: 'anomaly' | 'resolved' | 'info' | 'gameover' | 'upgrade'; text: string; anomaly?: number; fixed?: boolean }
+/** Egy esemény állapota a felület számára. */
+export interface AnomalyStatus { kind: 'open' | 'going' | 'working' | 'eased'; eta: number; progress: number; unitKind?: 'mechanic' | 'police' }
 export type ReserveKey = Exclude<Mode, 'replacement'>;
 export interface SimOptions { seed?: number; anomalies?: boolean; gameOver?: boolean }
 
@@ -261,7 +263,7 @@ export class Sim {
 
   private demand(dt: number) {
     const h = this.hourOfDay();
-    const rate = C.DEMAND_PEAK * this.demandCurve(h);
+    const rate = C.DEMAND_PEAK * this.demandCurve(h) * (1 + C.DEMAND_GROWTH * this.hours());
     const st = this.net.stations, W = this.W, N = this.N;
     const { inF, outF } = this.extFactors(h);
     const dw = this.destW;
@@ -399,6 +401,8 @@ export class Sim {
       vp += (v.total + 1) * v.anger; vw += v.total + 1;
     }
     P += 0.5 * (vw ? vp / vw : 0) + this.lostRate / C.LOST_NORM;
+    // a kezeletlen problémák közvetlenül is idegesítenek; ami intézés alatt áll, csak félig
+    for (const a of this.anomalies) if (a.active) P += C.ANOMALY_PRESSURE * (this.status(a).kind === 'open' ? 1 : 0.5);
     this.pressure = P;
     const dp = P - C.CITY_P0;
     this.cityAnger = Math.max(0, this.cityAnger + C.CITY_K * dp * dt * (dp > 0 ? 1 : 0.6));
@@ -422,6 +426,8 @@ export class Sim {
 
   private updateAnomalies() {
     if (this.opts.anomalies && this.t >= this.nextAnomaly) {
+      // korlát: ha már elég probléma van, az új csak később jön
+      if (this.anomalies.filter((a) => a.active).length >= this.maxActive()) { this.nextAnomaly = this.t + 5; return; }
       this.spawnAnomaly();
       const mean = Math.max(C.ANOMALY_MEAN_MIN, C.ANOMALY_MEAN0 - C.ANOMALY_ACCEL * this.hours());
       this.nextAnomaly = this.t + mean * (0.6 + 0.8 * this.rng.next());
@@ -431,6 +437,24 @@ export class Sim {
       this.nextDriver += this.driverRegen;
       this.drivers = Math.min(this.driversMax, this.drivers + 1);
     }
+  }
+
+  /** Egyszerre legfeljebb ennyi esemény lehet aktív (lassan nő az idővel). */
+  maxActive() { return Math.min(C.MAX_ACTIVE_CAP, C.MAX_ACTIVE_BASE + Math.floor(this.hours() * C.MAX_ACTIVE_PER_HOUR)); }
+
+  /** Az esemény állapota: kezeletlen / egység úton / munka folyamatban / enyhítve. */
+  status(a: Anomaly): AnomalyStatus {
+    const left = Math.max(0, a.end - this.t);
+    if (a.unit !== null) {
+      const u = this.units[a.unit];
+      const total = (a.fix[u.kind] ?? 0) * this.unitWorkMul * C.FIX_TIME_MUL;
+      if (u.state === 'go' && u.path) {
+        const travel = (u.path.cum[u.path.cum.length - 1] - u.d) / (C.UNIT_SPEED * this.unitSpeedMul);
+        return { kind: 'going', eta: travel + total, progress: 0, unitKind: u.kind };
+      }
+      if (u.state === 'work') return { kind: 'working', eta: u.work, progress: 1 - u.work / Math.max(0.01, u.workTotal ?? total), unitKind: u.kind };
+    }
+    return { kind: a.used.length ? 'eased' : 'open', eta: left, progress: 0 };
   }
 
   nearestStation(x: number, z: number, line?: number) {
@@ -443,7 +467,7 @@ export class Sim {
   /** Új esemény. Az idő előrehaladtával gyakoribbak és súlyosabbak (lásd config). */
   spawnAnomaly(type?: AnomalyType): Anomaly | null {
     const r = this.rng, h = this.hours();
-    const sev = 1 + h * C.SEVERITY_PER_HOUR;
+    const sev = Math.min(C.SEVERITY_MAX, 1 + h * C.SEVERITY_PER_HOUR);
     if (!type) {
       const cand = (Object.keys(ANOMALY_DEFS) as AnomalyType[]).map((k) => {
         const d = ANOMALY_DEFS[k];
@@ -639,7 +663,12 @@ export class Sim {
       if (u.state !== 'back' && u.state !== 'idle') this.sendHome(u);
     }
     this.dirty = true;
-    this.events.push({ kind: 'resolved', text: `${fixed ? 'Elhárítva' : 'Megszűnt'}: ${a.title} – ${a.place}`, anomaly: a.id });
+    if (fixed) {
+      // érezhető hatás: a város megkönnyebbül, a környék megnyugszik
+      this.cityAnger = Math.max(0, this.cityAnger - C.RESOLVE_BONUS);
+      for (let s = 0; s < this.N; s++) if (dist(this.stPt(s), [a.x, a.z]) < 1.2) { this.stationAnger[s] *= 0.4; this.stationBump[s] = 0; }
+    }
+    this.events.push({ kind: 'resolved', text: fixed ? `Elhárítva: ${a.title} – ${a.place} (−${C.RESOLVE_BONUS}% idegesség)` : `Magától megszűnt: ${a.title} – ${a.place}`, anomaly: a.id, fixed });
   }
 
   /** Elérhető-e most egy válasz (UI és bot számára). */
@@ -762,7 +791,8 @@ export class Sim {
           if (u.state === 'back') { u.state = 'idle'; u.path = null; }
           else {
             const a = this.anomalies.find((x) => x.id === u.anomaly);
-            u.state = 'work'; u.work = (u.station !== null ? C.CROWD_WORK : a?.fix[u.kind] ?? 0) * this.unitWorkMul;
+            u.state = 'work'; u.work = (u.station !== null ? C.CROWD_WORK : (a?.fix[u.kind] ?? 0) * C.FIX_TIME_MUL) * this.unitWorkMul;
+            u.workTotal = u.work;
           }
         }
       } else if (u.state === 'work') {

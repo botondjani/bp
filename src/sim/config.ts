@@ -1,6 +1,6 @@
 // Hangolási konstansok. Idő: játékperc. Távolság: km.
-export const TICK = 0.1;              // 1 tick = 0.1 játékperc; 10 tick/s → 1 valós mp = 1 játékperc
-export const TICKS_PER_SEC = 10;
+export const TICK = 0.1;              // 1 tick = 0.1 játékperc; 5 tick/s → 1×-en 1 valós mp = fél játékperc
+export const TICKS_PER_SEC = 5;
 export const DAY = 1440;
 export const START_HOUR = 6;
 
@@ -21,11 +21,11 @@ export const STATION_CAP_W = 70;
 
 export const ANGER_UP = 0.12;         // állomás/jármű idegesség közelítési sebessége (1/perc)
 export const ANGER_DOWN = 0.05;
-export const CITY_K = 0.85;            // városi idegesség meredeksége (%/perc nyomásegységenként)
+export const CITY_K = 1.0;            // városi idegesség meredeksége (%/perc nyomásegységenként)
 export const CITY_P0 = 0.05;          // ez alatti nyomásnál csillapodik
 export const LOST_NORM = 150;          // ennyi elvesztett utas/perc = 1 nyomásegység
 
-export const UNIT_SPEED = 0.5;        // szerelő/rendőr km/perc
+export const UNIT_SPEED = 1.2;        // szerelő/rendőr km/perc (megkülönböztető jelzéssel)
 export const ANNOUNCE_COOLDOWN = 10;
 export const BOOST_COOLDOWN = 3;
 
@@ -40,5 +40,14 @@ export const EXT_GEN = 1.0;           // városhatári csomópontok utasgenerál
 export const EXT_ATTR = 1.0;          // a kifelé utazók vonzásának szorzója
 export const EXT_SWING = 0.6;         // napszakos kilengés (reggel be, este ki)
 export const CROWD_WORK = 8;         // rendőri tömegirányítás ideje (perc)
-export const SEVERITY_PER_HOUR = 0.3; // óránként ennyivel nő az események súlyossága/hossza
+export const SEVERITY_PER_HOUR = 0.1; // óránként ennyivel nő az események súlyossága/hossza…
+export const SEVERITY_MAX = 1.5;      // …legfeljebb ennyiszeresre (a problémák magától is elmúlnak)
 export const DRIVER_REGEN = 120;      // percenként +1 sofőrkeret
+// Egyszerre aktív események korlátja: az elején kevés, lassan nő (átláthatóság)
+export const MAX_ACTIVE_BASE = 2;
+export const MAX_ACTIVE_PER_HOUR = 0.6;
+export const MAX_ACTIVE_CAP = 7;
+export const RESOLVE_BONUS = 3;       // elhárított esemény után ennyi %-kal csökken a városi idegesség
+export const FIX_TIME_MUL = 0.7;      // a kiküldött egységek munkaidejének szorzója
+export const ANOMALY_PRESSURE = 0.06;  // kezeletlen esemény közvetlen nyomása (az intézett fele ennyi)
+export const DEMAND_GROWTH = 0.04;     // óránként ennyivel nő az utasforgalom (a város „egyre nehezebb”)
